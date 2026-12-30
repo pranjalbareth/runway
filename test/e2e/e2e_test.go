@@ -557,9 +557,11 @@ spec:
 				_, _ = kubectl("delete", "pod", "portal-probe", "-n", namespace, "--ignore-not-found", "--wait=true")
 				out, err := kubectl("run", "portal-probe", "-n", namespace, "--restart=Never", "--rm", "-i", "--quiet",
 					"--image=curlimages/curl:latest",
-					"--overrides", fmt.Sprintf(`{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"portal-probe","image":"curlimages/curl:latest","command":["curl","-fsS","http://runway-portal.%s.svc/login"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}`, namespace))
+					"--overrides", fmt.Sprintf(`{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"portal-probe","image":"curlimages/curl:latest","command":["curl","-fsS","http://runway-portal.%[1]s.svc/","http://runway-portal.%[1]s.svc/api/session"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}`, namespace))
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(ContainSubstring("Who are you?"))
+				// The page is built by script in the browser, so what the server
+				// sends is its frame, and the answer that nobody is signed in.
+				g.Expect(out).To(And(ContainSubstring(`<div id="root">`), ContainSubstring("/assets/index-"), HaveSuffix("null\n")))
 			}, 3*time.Minute, 5*time.Second).Should(Succeed())
 		})
 

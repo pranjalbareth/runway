@@ -133,6 +133,7 @@ var _ = BeforeSuite(func() {
 	Expect((&controller.EnvironmentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr)).To(Succeed())
 	Expect(webhookv1alpha1.SetupEnvironmentWebhookWithManager(mgr)).To(Succeed())
 	Expect(webhookv1alpha1.SetupEnvironmentTemplateWebhookWithManager(mgr)).To(Succeed())
+	Expect(webhookv1alpha1.SetupConnectionsWebhookWithManager(mgr)).To(Succeed())
 	go func() {
 		defer GinkgoRecover()
 		Expect(mgr.Start(ctx)).To(Succeed())

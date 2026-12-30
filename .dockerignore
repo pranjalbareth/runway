@@ -13,6 +13,10 @@
 !go.mod
 !go.sum
 
-# Re-include the portal's embedded pages, styles, script and fonts
-!internal/portal/templates/**
-!internal/portal/static/**
+# Re-include the built page. dist always holds at least .gitkeep
+!internal/portal/dist/**
+
+# The web page's source. The image builds it itself.
+!web/**
+web/node_modules
+web/test-results
