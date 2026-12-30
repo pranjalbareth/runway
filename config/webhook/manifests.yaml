@@ -10,6 +10,26 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
+      path: /mutate-runway-pranjalbareth-github-io-v1alpha1-connections
+  failurePolicy: Fail
+  name: mconnections-v1alpha1.kb.io
+  rules:
+  - apiGroups:
+    - runway.pranjalbareth.github.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - connections
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
       path: /mutate-runway-pranjalbareth-github-io-v1alpha1-environment
   failurePolicy: Fail
   name: menvironment-v1alpha1.kb.io

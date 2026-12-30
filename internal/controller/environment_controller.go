@@ -77,6 +77,10 @@ type EnvironmentReconciler struct {
 	Logs LogReader
 	// SystemNamespace is where Runway runs and keeps private objects.
 	SystemNamespace string
+	// Have says which optional APIs the cluster served at startup.
+	Have Capabilities
+	// Public says where public addresses live.
+	Public PublicAccess
 }
 
 // +kubebuilder:rbac:groups=runway.pranjalbareth.github.io,resources=environments,verbs=get;list;watch;update;patch;delete;administer
@@ -222,6 +226,14 @@ func (r *EnvironmentReconciler) findRemoved(ctx context.Context, rec *runwayv1al
 		if slices.ContainsFunc(f.objects, func(o activity.Observed) bool { return o.ObjectReference == known.ObjectReference }) {
 			continue
 		}
+		if isCloudKind(known.Kind) {
+			// Crossplane drops its object only once the cloud has confirmed
+			// that the resource is gone. f.cloud is nil if nobody looked.
+			if _, exists := f.cloud[known.ObjectReference]; f.cloud != nil && r.Have.Cloud && !exists {
+				f.objects = append(f.objects, activity.Observed{ObjectReference: known.ObjectReference, Gone: true})
+			}
+			continue
+		}
 		// Everything in a namespace that is gone is gone with it.
 		gone := namespaceGone
 		if !gone {
@@ -230,6 +242,9 @@ func (r *EnvironmentReconciler) findRemoved(ctx context.Context, rec *runwayv1al
 				continue
 			}
 			err := r.live().Get(ctx, types.NamespacedName{Namespace: known.Namespace, Name: known.Name}, obj)
+			if meta.IsNoMatchError(err) {
+				continue // the API itself is gone, so this cannot be known
+			}
 			if client.IgnoreNotFound(err) != nil {
 				return err
 			}
@@ -245,6 +260,16 @@ func (r *EnvironmentReconciler) findRemoved(ctx context.Context, rec *runwayv1al
 // newObject makes an empty object of a kind Runway creates.
 func newObject(kind string) (client.Object, bool) {
 	switch kind {
+	case httpRouteKind.Kind:
+		return newUnstructured(httpRouteKind, "", ""), true
+	case postgresKind.Kind:
+		return newUnstructured(postgresKind, "", ""), true
+	case bucketKind.Kind:
+		return newUnstructured(bucketKind, "", ""), true
+	case queueKind.Kind:
+		return newUnstructured(queueKind, "", ""), true
+	case cloudAccessKind.Kind:
+		return newUnstructured(cloudAccessKind, "", ""), true
 	case "Namespace":
 		return &corev1.Namespace{}, true
 	case "ResourceQuota":
@@ -293,10 +318,14 @@ func (r *EnvironmentReconciler) expire(ctx context.Context, env, original *runwa
 	return ctrl.Result{}, nil
 }
 
-// finalize deletes the environment's namespace and waits until it is fully
-// gone before letting the Environment go. That makes deletion foreground:
-// when `kubectl delete environment` returns, nothing is left behind. The
-// activity log is closed last, just before the finalizer is released.
+// finalize removes everything and waits until it is really gone before letting
+// the Environment go. That makes deletion foreground: when `kubectl delete
+// environment` returns, nothing is left behind.
+//
+// The order matters. Container logs are saved first, because pods take them
+// along. Then the add-ons go, and only when the cloud has confirmed that is
+// the namespace deleted. The activity log is closed last, just before the
+// finalizer is released.
 func (r *EnvironmentReconciler) finalize(ctx context.Context, env *runwayv1alpha1.Environment) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(env, runwayv1alpha1.Finalizer) {
 		return ctrl.Result{}, nil
@@ -324,26 +353,36 @@ func (r *EnvironmentReconciler) finalize(ctx context.Context, env *runwayv1alpha
 	}
 
 	found := &findings{env: env}
+	addonsLeft, err := r.removeAddons(ctx, found, history.Record.Spec.Objects)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.findRemoved(ctx, history.Record, found); err != nil {
 		return ctrl.Result{}, err
 	}
 	history.Objects(found.objects)
-	if !present {
+	history.Stuck(stuckOn(found, addonsLeft))
+	done := !present && addonsLeft == ""
+	if done {
 		history.Close(env.DeletionTimestamp.Time)
 	}
 	if err := r.saveLog(ctx, env, recorded, history); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	if present {
-		if ns.DeletionTimestamp.IsZero() {
+	if !done {
+		message := addonsLeft
+		if message == "" {
+			message = "Waiting for namespace " + ns.Name + " to be removed"
+		}
+		if addonsLeft == "" && ns.DeletionTimestamp.IsZero() {
 			if err := r.Delete(ctx, ns); err != nil && !apierrors.IsNotFound(err) {
 				return ctrl.Result{}, err
 			}
 		}
 		original := env.DeepCopy()
 		env.Status.Phase = runwayv1alpha1.PhaseDeleting
-		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonDeleting, "Waiting for namespace "+ns.Name+" to be removed")
+		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonDeleting, message)
 		if err := r.patchStatus(ctx, env, original); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -355,10 +394,26 @@ func (r *EnvironmentReconciler) finalize(ctx context.Context, env *runwayv1alpha
 	return ctrl.Result{}, client.IgnoreNotFound(r.Patch(ctx, env, patch))
 }
 
+// stuckOn is what keeps a deletion from finishing, if it is more than time.
+func stuckOn(f *findings, left string) string {
+	if left == "" || f.cloud == nil {
+		return left
+	}
+	for _, problem := range f.cloud {
+		if problem != "" {
+			return left
+		}
+	}
+	return ""
+}
+
 // findings is what one reconcile found or made for an Environment.
 type findings struct {
 	env     *runwayv1alpha1.Environment
 	objects []activity.Observed
+	// cloud is every cloud resource Crossplane still looks after, with what
+	// is wrong with it, if anything.
+	cloud map[runwayv1alpha1.ObjectReference]string
 }
 
 // ensureResources creates or updates everything an Environment owns and sets
@@ -390,6 +445,16 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, f *findings
 		return true, nil
 	}
 
+	// Anything the plan needs that is not installed. Saying so at once is
+	// better than building half of it.
+	if missing, err := r.missingConnection(ctx, env, p); err != nil {
+		return false, err
+	} else if missing != "" {
+		env.Status.Phase = runwayv1alpha1.PhasePending
+		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonConnectionMissing, missing)
+		return true, nil
+	}
+
 	// Namespace. Never adopt one we did not create: it may hold someone
 	// else's workloads, and owning it would delete them on expiry.
 	nsName := env.NamespaceName()
@@ -402,7 +467,7 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, f *findings
 	} else if err != nil && !apierrors.IsNotFound(err) {
 		return false, err
 	}
-	if err := r.ensure(ctx, f, ns, func() {}); err != nil {
+	if err := r.ensure(ctx, f, ns, func() { mutateNamespace(ns, p.PublicURL) }); err != nil {
 		return false, err
 	}
 	env.Status.Namespace = nsName
@@ -428,17 +493,30 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, f *findings
 		}
 	}
 
+	addons, err := r.ensureAddons(ctx, f, p)
+	if err != nil {
+		return false, err
+	}
+	waiting := addons.waiting
+	if !addons.complete {
+		// The components read their connection details when they start, so
+		// they wait for them. What already runs is left alone.
+		env.Status.URL = urlFor(env, p)
+		env.Status.Phase = runwayv1alpha1.PhaseProvisioning
+		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonProvisioning, addonMessage(env))
+		return false, nil
+	}
+
 	// Pods are only read to explain why something does not start.
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(nsName), client.HasLabels{runwayv1alpha1.LabelComponent}); err != nil {
 		return false, err
 	}
 
-	var waiting []string
 	for _, comp := range p.Components {
 		named := metav1.ObjectMeta{Name: comp.Name, Namespace: nsName}
 		deploy := &appsv1.Deployment{ObjectMeta: named}
-		if err := r.ensure(ctx, f, deploy, func() { mutateDeployment(deploy, env, comp, perPod(p.Size)) }); err != nil {
+		if err := r.ensure(ctx, f, deploy, func() { mutateDeployment(deploy, env, comp, perPod(p.Size), addons) }); err != nil {
 			return false, err
 		}
 		seen := &f.objects[len(f.objects)-1]
@@ -456,6 +534,13 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, f *findings
 		return false, err
 	}
 	env.Status.URL = urlFor(env, p)
+	public, err := r.ensurePublic(ctx, f, p)
+	if err != nil {
+		return false, err
+	}
+	if !public {
+		waiting = append(waiting, "the public address")
+	}
 
 	if len(waiting) == 0 {
 		env.Status.Phase = runwayv1alpha1.PhaseReady
@@ -465,6 +550,16 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, f *findings
 		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonProvisioning, "Waiting for "+strings.Join(waiting, ", ")+" to start")
 	}
 	return false, nil
+}
+
+// addonMessage says which add-on is waited for, and why.
+func addonMessage(env *runwayv1alpha1.Environment) string {
+	for _, a := range env.Status.Addons {
+		if !a.Ready {
+			return fmt.Sprintf("Waiting for the add-on %q: %s", a.Name, a.Message)
+		}
+	}
+	return "Waiting for the add-ons' connection details"
 }
 
 func componentProblem(pods []corev1.Pod, component string) string {
@@ -535,11 +630,7 @@ func (r *EnvironmentReconciler) ensure(ctx context.Context, f *findings, obj cli
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", kindOf(obj, r.Scheme), client.ObjectKeyFromObject(obj), err)
 	}
-	seen := activity.Observed{
-		ObjectReference: runwayv1alpha1.ObjectReference{Kind: kindOf(obj, r.Scheme), Name: obj.GetName(), Namespace: obj.GetNamespace()},
-		UID:             string(obj.GetUID()), Backend: runwayv1alpha1.BackendCluster, Via: runwayv1alpha1.ViaRunway,
-		Config: after, Created: obj.GetCreationTimestamp().Time,
-	}
+	seen := observedOf(obj, kindOf(obj, r.Scheme), runwayv1alpha1.BackendCluster, runwayv1alpha1.ViaRunway, after)
 	if result == controllerutil.OperationResultUpdated {
 		// If the record already has the new settings, nobody asked for a
 		// change and this undid one made by hand. Unlike everything else in
@@ -614,6 +705,14 @@ func environmentOfPod(_ context.Context, pod client.Object) []reconcile.Request 
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: name}}}
 }
 
+func environmentOfNamespace(_ context.Context, obj client.Object) []reconcile.Request {
+	name, ours := strings.CutPrefix(obj.GetNamespace(), runwayv1alpha1.NamespacePrefix)
+	if !ours {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: name}}}
+}
+
 // CacheOptions keeps the manager's memory in proportion to Runway's own
 // objects: of all pods in the cluster it only stores the labelled ones.
 func CacheOptions() cache.Options {
@@ -645,7 +744,7 @@ func (r *EnvironmentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&runwayv1alpha1.Environment{}).
 		// Watching everything we own means drift is repaired at once: delete
 		// the Service by hand and the next reconcile puts it back.
@@ -659,6 +758,23 @@ func (r *EnvironmentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// Pods belong to a ReplicaSet, not to us, so they are found by label.
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(environmentOfPod)).
 		Watches(&runwayv1alpha1.EnvironmentTemplate{}, handler.EnqueueRequestsFromMapFunc(r.environmentsForTemplate)).
-		Named("environment").
-		Complete(r)
+		Named("environment")
+	// Optional APIs are watched only if they exist. CapabilityWatcher starts
+	// the manager again when that changes.
+	if r.Have.Gateway {
+		b = b.Owns(newUnstructured(httpRouteKind, "", ""))
+	}
+	if r.Have.Addons {
+		for _, gvk := range addonKinds {
+			b = b.Owns(newUnstructured(gvk, "", ""))
+		}
+	}
+	if r.Have.Cloud {
+		// These belong to Crossplane's objects, not to us, so they are found
+		// by the namespace they are in.
+		for _, kind := range cloudKinds {
+			b = b.Watches(newUnstructured(kind.gvk, "", ""), handler.EnqueueRequestsFromMapFunc(environmentOfNamespace))
+		}
+	}
+	return b.Complete(r)
 }

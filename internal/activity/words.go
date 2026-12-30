@@ -43,6 +43,8 @@ const (
 	SettingTo       = "sends traffic to"
 	SettingKeys     = "holds"
 	SettingAddon    = "add-on"
+	SettingPublic   = "public address"
+	SettingRegion   = "region"
 )
 
 // describe names an object and the one or two settings that matter most.
@@ -67,8 +69,18 @@ func describe(ref runwayv1alpha1.ObjectReference, backend runwayv1alpha1.Backend
 		return fmt.Sprintf("%s, which sends %s to %s", s, c[SettingHostname], c[SettingTo])
 	case "Secret":
 		return s + ", which holds connection details"
+	case "IAM user":
+		return s + ", which the programs log in as"
+	case "IAM policy":
+		return s + ", which limits them to this environment's own resources"
+	case "Access key":
+		return s + ", the programs' key"
+	case "Postgres", "Bucket", "Queue":
+		return fmt.Sprintf("%s, the request to Crossplane for add-on %q", s, c[SettingAddon])
+	case "CloudAccess":
+		return s + ", the request to Crossplane for a cloud user of its own"
 	}
-	if addon := c[SettingAddon]; addon != "" && backend != runwayv1alpha1.BackendCluster {
+	if addon := c[SettingAddon]; addon != "" {
 		return fmt.Sprintf("%s for add-on %q", s, addon)
 	}
 	return s

@@ -32,8 +32,13 @@ const (
 	PublicPolicyName  = "runway-public"
 	PublicRouteName   = "public"
 	// PostgresName is fixed: the connection details point at it.
-	PostgresName = "postgres"
+	PostgresName    = "postgres"
+	BucketName      = "bucket"
+	QueueName       = "queue"
+	CloudAccessName = "cloud"
 )
+
+const kindSecret = "Secret"
 
 // Item is one thing Runway will create.
 type Item struct {
@@ -56,22 +61,35 @@ func (p *Plan) Preview(name string) []Item {
 	}
 	if p.Has(runwayv1alpha1.AddonPostgres) {
 		items = append(items,
-			Item{"Secret", PostgresName, "The generated database password"},
+			Item{kindSecret, PostgresName, "The generated database password"},
 			Item{"Postgres", PostgresName, "Asks Crossplane for a throwaway database"},
 			Item{"Deployment", PostgresName, "Runs the database"},
 			Item{"Service", PostgresName, "The database's address"},
 		)
 	}
 	if p.HasCloud() {
-		items = append(items, Item{"CloudAccess", "cloud", "Asks Crossplane for a cloud user that can reach only this environment's resources"},
-			Item{"IAM user", "", "Its access key goes into a Secret in the namespace"})
+		items = append(items,
+			Item{"CloudAccess", CloudAccessName, "Asks Crossplane for a cloud user that can reach only this environment's resources"},
+			Item{"IAM user", "", "What the programs log in to the cloud as"},
+			Item{"IAM policy", "", "Limits that user to the resources below"},
+			Item{"Access key", "", "That user's key"},
+			Item{kindSecret, CloudAccessName, "Hands the key to the programs"},
+		)
 	}
 	if p.Has(runwayv1alpha1.AddonBucket) {
-		items = append(items, Item{"Bucket", "bucket", "Asks Crossplane for the bucket"}, Item{"S3 bucket", "", "Stores files"})
+		items = append(items,
+			Item{"Bucket", BucketName, "Asks Crossplane for the bucket"},
+			Item{"S3 bucket", "", "Stores files"},
+			Item{kindSecret, BucketName, "Tells the programs its name"},
+		)
 	}
 	if p.Has(runwayv1alpha1.AddonQueue) {
-		items = append(items, Item{"Queue", "queue", "Asks Crossplane for the queues"},
-			Item{"SQS queue", "", "Holds messages"}, Item{"SQS queue", "", "Holds messages that failed too often"})
+		items = append(items,
+			Item{"Queue", QueueName, "Asks Crossplane for the queues"},
+			Item{"SQS queue", "", "Holds messages"},
+			Item{"SQS queue", "", "Holds messages that failed too often"},
+			Item{kindSecret, QueueName, "Tells the programs its address"},
+		)
 	}
 	for _, c := range p.Components {
 		items = append(items,

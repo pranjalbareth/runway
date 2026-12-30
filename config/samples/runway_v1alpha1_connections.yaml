@@ -1,0 +1,8 @@
+# There is exactly one of these. Runway makes it at startup and fills in the
+# status; an admin may change cloudBackend.
+apiVersion: runway.pranjalbareth.github.io/v1alpha1
+kind: Connections
+metadata:
+  name: default
+spec:
+  cloudBackend: mockcloud

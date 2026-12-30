@@ -229,6 +229,8 @@ var _ = Describe("Portal", func() {
 		Expect(getEnv(name).Spec.TTL.Duration).To(Equal(5 * time.Hour))
 
 		By("alice deleting it")
+		// Deleting it before anything was built would be over too soon to see.
+		Eventually(func() string { return getEnv(name).Status.Namespace }).ShouldNot(BeEmpty())
 		_, body = alice.do(http.MethodDelete, "/environments/"+name, nil, true)
 		Expect(body).To(ContainSubstring("Deleting " + name + "."))
 		Eventually(func() bool { return !getEnv(name).DeletionTimestamp.IsZero() }).Should(BeTrue())

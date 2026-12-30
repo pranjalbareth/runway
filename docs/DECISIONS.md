@@ -77,3 +77,83 @@ person's previous one. The other 60 are for the ending, which is always written.
 Every other entry comes from comparing the cluster with the record. This one
 cannot, because once repaired there is nothing left to compare. A crash in that
 instant loses that one entry. The repair itself still happens.
+
+## Command line
+
+**`activity -f` asks once a second.**
+A record is one small object, and polling works through every proxy. Rejected:
+a watch, which needs reconnect handling for a gain of less than a second.
+
+**What will be created is one list, `plan.Preview`.**
+The CLI and the portal both show it. A test compares it with what the
+controller really made, so it cannot go stale.
+
+## Connections, public URLs and add-ons
+
+**Optional APIs are used as unstructured objects.**
+Runway touches a few fields of the Gateway API, Crossplane and its AWS
+provider. Importing their Go types would add three large modules. The price is
+field names in strings, which the tests cover.
+
+**When an optional API appears, the manager restarts itself.**
+Watches are chosen at startup. Every 15s each replica asks which APIs exist;
+when the answer changed twice in a row it shuts down in order and Kubernetes
+starts it again. Rejected: adding and removing watches in a running manager.
+Adding works, removing does not, and a restart costs nothing because Runway
+keeps nothing in memory.
+
+**A cloud is checked by reading one IAM user through Crossplane.**
+The controller has no cloud credentials. An observe-only `User` in
+`runway-system` makes the provider do the read. Every 20s Runway writes the
+time into a field of it that observing ignores. That raises the object's
+generation, and the provider's condition says which generation it answers, so an
+old answer is never mistaken for a new one. No answer within 40s is `Offline`.
+Rejected: trusting the condition alone, which stays `True` while nobody looks.
+
+**If something is missing, nothing is built.**
+An environment that needs a missing connection says so and waits. Half an
+environment helps nobody.
+
+**One environment uses one cloud.**
+The first of its cloud add-ons decides, and later ones follow. The API refuses
+to change `backend`, `cloudName` and `region` of an add-on that exists.
+
+**A fourth internal kind, `CloudAccess`.**
+The IAM user belongs to the environment, not to its bucket or its queue. With a
+separate object it is made once, whichever of the two is there.
+
+**The programs start after their add-ons' Secrets exist.**
+They could not start without them, and the log would fill up with failures that
+mean nothing. A hash of the credentials on the pod template restarts them when
+a key changes.
+
+**The user's policy is a managed policy with an attachment.**
+The provider has no namespaced resource for inline user policies. The
+attachment is not listed in the log; it is part of the policy.
+
+**What Crossplane made is known by its UID and its creation time in the cloud.**
+A lost bucket is made again under the same Kubernetes object, so the UID alone
+would hide the repair.
+
+**An owner may read the route and the add-ons, not change them.**
+A small ClusterRole is aggregated into the built-in `view`. Changes go through
+the Environment, where they are checked and recorded.
+
+## Local cluster
+
+**The provider family's own program is off on a laptop.**
+Each AWS provider is a 1 GB program. The fourth only protects provider configs
+from being deleted while in use. `make cloud-aws` turns it on, because with
+real AWS that protection matters.
+
+**The image store moves to a loop device when the disk reads far ahead.**
+WSL2 reads 8 MB around every page fault. Three programs of 1 GB then never fit
+into memory, and the first cluster read 350 MB/s and got nothing done. The
+setting belongs to the whole virtual machine, so it is left alone. The loop
+device lives and dies with the kind node. See `hack/dev/slow-disk.sh`.
+
+**Only the AWS resource types in use are switched on.**
+A `ManagedResourceActivationPolicy` names six. The provider brings hundreds.
+
+**Postgres runs without a volume.**
+The data is throwaway by design. If the pod restarts the database is empty.

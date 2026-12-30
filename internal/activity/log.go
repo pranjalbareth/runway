@@ -230,7 +230,7 @@ func (l *Log) readiness(i int, o Observed) {
 		l.add(runwayv1alpha1.LogEntry{
 			Actor: runwayv1alpha1.ActorRunway, Action: runwayv1alpha1.ActionFailed, Object: o.ObjectReference,
 			Backend: o.Backend, Via: o.Via, Result: failed, Reason: o.Problem,
-			Message: fmt.Sprintf("There is a problem with %s: %s", what, o.Problem),
+			Message: failure(o, what),
 		})
 	}
 	// A crashing program looks fine for a moment each time it is restarted.
@@ -257,6 +257,14 @@ func (l *Log) readiness(i int, o Observed) {
 		Backend: o.Backend, Via: o.Via, Reason: "It started and answered",
 		Message: fmt.Sprintf("%s is up after %s", capitalize(what), Words(l.now.Sub(started.Time))),
 	}, started))
+}
+
+// failure is the sentence for something that does not work.
+func failure(o Observed, what string) string {
+	if addon := o.Config[SettingAddon]; addon != "" && !o.Ready {
+		return fmt.Sprintf("Could not create %s: %s", addon, o.Problem)
+	}
+	return fmt.Sprintf("There is a problem with %s: %s", what, o.Problem)
 }
 
 func (l *Log) removed(i int) {
@@ -322,6 +330,20 @@ func (l *Log) Ending(outcome, by string, ttl time.Duration) {
 		e.Message = fmt.Sprintf("%s deleted %q", by, spec.Environment)
 	}
 	l.add(e)
+}
+
+// Stuck records what keeps the deletion from finishing. The same problem is
+// written once.
+func (l *Log) Stuck(problem string) {
+	spec := &l.Record.Spec
+	problem = clipText(problem)
+	if problem != "" && problem != spec.Problem {
+		l.add(runwayv1alpha1.LogEntry{
+			Actor: runwayv1alpha1.ActorRunway, Action: runwayv1alpha1.ActionFailed, Object: l.environment(),
+			Result: failed, Reason: problem, Message: fmt.Sprintf("%q cannot be removed completely yet: %s", spec.Environment, problem),
+		})
+	}
+	spec.Problem = problem
 }
 
 // Close writes the last entry. started is when deletion began.

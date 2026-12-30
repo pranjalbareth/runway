@@ -56,6 +56,9 @@ const (
 	// ReasonObjectConflict means an object with a name Runway needs already
 	// exists in the namespace and was not created by Runway.
 	ReasonObjectConflict = "ObjectConflict"
+	// ReasonConnectionMissing means the environment asks for something this
+	// cluster is not connected to. The message names it.
+	ReasonConnectionMissing = "ConnectionMissing"
 )
 
 const (

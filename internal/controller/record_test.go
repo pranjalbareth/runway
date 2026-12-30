@@ -365,3 +365,18 @@ var _ = Describe("Activity log", func() {
 		})
 	})
 })
+
+func asJSON(obj any) string {
+	GinkgoHelper()
+	out, err := json.Marshal(obj)
+	Expect(err).NotTo(HaveOccurred())
+	return string(out)
+}
+
+func messages(rec *runwayv1alpha1.EnvironmentRecord) []string {
+	out := make([]string, 0, len(rec.Spec.Entries))
+	for _, e := range rec.Spec.Entries {
+		out = append(out, e.Message)
+	}
+	return out
+}

@@ -43,4 +43,15 @@ resources:
   kind: EnvironmentRecord
   path: github.com/pranjalbareth/runway/api/v1alpha1
   version: v1alpha1
+- api:
+    crdVersion: v1
+  controller: true
+  domain: pranjalbareth.github.io
+  group: runway
+  kind: Connections
+  path: github.com/pranjalbareth/runway/api/v1alpha1
+  version: v1alpha1
+  webhooks:
+    defaulting: true
+    webhookVersion: v1
 version: "3"

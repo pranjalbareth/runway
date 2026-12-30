@@ -69,6 +69,15 @@ func urlFor(env *runwayv1alpha1.Environment, p *plan.Plan) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", entry.Name, env.NamespaceName(), entry.Port)
 }
 
+// mutateNamespace marks namespaces the Gateway may accept a route from.
+func mutateNamespace(ns *corev1.Namespace, public bool) {
+	if public {
+		ns.Labels = withLabels(ns.Labels, map[string]string{runwayv1alpha1.LabelPublic: "true"})
+	} else {
+		delete(ns.Labels, runwayv1alpha1.LabelPublic)
+	}
+}
+
 func mutateQuota(q *corev1.ResourceQuota, size runwayv1alpha1.TemplateSize) {
 	q.Spec.Hard = corev1.ResourceList{
 		corev1.ResourceRequestsCPU:    size.CPU,
@@ -134,7 +143,7 @@ func componentLabels(env *runwayv1alpha1.Environment, component string) map[stri
 	}
 }
 
-func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, comp plan.Component, share corev1.ResourceList) {
+func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, comp plan.Component, share corev1.ResourceList, addons addonState) {
 	labels := componentLabels(env, comp.Name)
 	d.Labels = withLabels(d.Labels, labels)
 	d.Spec.Replicas = &comp.Replicas
@@ -148,6 +157,10 @@ func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, com
 		RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: &one, MaxSurge: &zero},
 	}
 	d.Spec.Template.Labels = withLabels(labelsFor(env), labels)
+	delete(d.Spec.Template.Annotations, AnnotationCredentials)
+	if addons.credentials != "" {
+		d.Spec.Template.Annotations = withLabels(d.Spec.Template.Annotations, map[string]string{AnnotationCredentials: addons.credentials})
+	}
 
 	// Edit the first container in place so that fields the API server
 	// defaulted are kept and the update is a no-op when nothing changed.
@@ -159,7 +172,7 @@ func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, com
 	c.Image = comp.Image
 	c.Command = comp.Command
 	c.Args = comp.Args
-	c.Env = containerEnv(comp)
+	c.Env = containerEnv(comp, addons.env)
 	// The LimitRange would give the same amount, but only to new pods.
 	// Writing it here makes a change of size reach the running ones.
 	c.Resources = corev1.ResourceRequirements{Requests: share, Limits: share}
@@ -170,8 +183,11 @@ func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, com
 	c.Ports[0].Protocol = corev1.ProtocolTCP
 }
 
-func containerEnv(comp plan.Component) []corev1.EnvVar {
-	out := make([]corev1.EnvVar, 0, len(comp.Env))
+// containerEnv puts the add-ons' variables first: a template may refer to them
+// in its own, as $(POSTGRES_HOST), and that only works for earlier ones.
+func containerEnv(comp plan.Component, addons []corev1.EnvVar) []corev1.EnvVar {
+	out := make([]corev1.EnvVar, 0, len(comp.Env)+len(addons))
+	out = append(out, addons...)
 	for _, v := range comp.Env {
 		out = append(out, corev1.EnvVar{Name: v.Name, Value: v.Value})
 	}

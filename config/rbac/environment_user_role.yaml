@@ -1,5 +1,6 @@
 # Self-service: every signed-in user may request Environments, browse
-# templates and read activity logs. Only the controller may write a log. What
+# templates, read activity logs and see what Runway is connected to. Only the
+# controller may write a log, and only an admin may choose the cloud. What
 # they may do to a particular Environment is narrowed by the admission policies
 # (owner-only changes) and the webhooks (limits).
 apiVersion: rbac.authorization.k8s.io/v1
@@ -11,7 +12,7 @@ rules:
   resources: ["environments"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 - apiGroups: ["runway.pranjalbareth.github.io"]
-  resources: ["environmenttemplates", "environmentrecords"]
+  resources: ["environmenttemplates", "environmentrecords", "connections"]
   verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

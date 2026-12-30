@@ -70,6 +70,7 @@ var _ = BeforeSuite(func() {
 	testEnv = &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
+		CRDs:                  optionalAPIs(),
 	}
 
 	// Retrieve the first found binary directory to allow running tests from IDEs

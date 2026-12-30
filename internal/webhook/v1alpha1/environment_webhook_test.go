@@ -44,6 +44,9 @@ func uniqueName(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, nameCounter)
 }
 
+// mallory claims to be somebody else.
+const mallory = "mallory"
+
 // clientAs returns a client that the API server authenticates as the given
 // user (through impersonation). The user is an ordinary one: all it may do
 // comes from the environment-user ClusterRole that ships in config/rbac.
@@ -312,7 +315,7 @@ var _ = Describe("Environment admission", func() {
 			Expect(asUser.Create(ctx, env)).To(Succeed())
 
 			stolen := env.DeepCopy()
-			stolen.Spec.Owner = "mallory"
+			stolen.Spec.Owner = mallory
 			Expect(k8sClient.Update(ctx, stolen)).To(MatchError(ContainSubstring("spec.owner cannot be changed")))
 
 			other := newTemplate(uniqueName("other"))
@@ -327,7 +330,7 @@ var _ = Describe("Environment admission", func() {
 		It("lets only the owner or an administrator change or delete an Environment", func() {
 			env := newEnvironment(uniqueName("pr"), tmplName, time.Hour)
 			Expect(asUser.Create(ctx, env)).To(Succeed())
-			mallory := clientAs(uniqueName("mallory"))
+			mallory := clientAs(uniqueName(mallory))
 
 			By("refusing another user's extension")
 			theirs := env.DeepCopy()

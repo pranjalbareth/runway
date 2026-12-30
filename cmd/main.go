@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
@@ -69,6 +70,8 @@ func main() {
 	var enableHTTP2 bool
 	var systemNamespace string
 	var recordRetention time.Duration
+	var clusterName, mockCloudHealth string
+	var public controller.PublicAccess
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -93,6 +96,15 @@ func main() {
 		"The namespace Runway runs in, where it keeps the private part of activity logs.")
 	flag.DurationVar(&recordRetention, "record-retention", controller.DefaultRetention,
 		"How long to keep an activity log after its Environment ended.")
+	flag.StringVar(&clusterName, "cluster-name", "kubernetes", "The name of this cluster, shown on the Connections page.")
+	flag.StringVar(&mockCloudHealth, "mockcloud-health-url",
+		"http://mockcloud.mockcloud-system.svc.cluster.local:4566/mockcloud/health",
+		"Where to ask whether MockCloud is alive. Used only when a provider config called mockcloud exists.")
+	flag.StringVar(&public.Domain, "public-domain", controller.DefaultPublicDomain,
+		"Public addresses are <environment>.<this domain>.")
+	flag.IntVar(&public.Port, "public-port", controller.DefaultPublicPort, "The port in public addresses.")
+	flag.StringVar(&public.ProxyNamespace, "gateway-proxy-namespace", controller.DefaultProxyNamespace,
+		"The namespace of the pods that carry public traffic. Only they may reach a public environment.")
 	// Production mode writes JSON, so every activity log entry is one line
 	// that a program can read. Use --zap-devel for readable output.
 	opts := zap.Options{}
@@ -205,9 +217,29 @@ func main() {
 		setupLog.Error(err, "Failed to create a clientset")
 		os.Exit(1)
 	}
+
+	// Runway works without the Gateway API and Crossplane. It looks once which
+	// of them exist, and starts again when that changes.
+	ctx, stop := context.WithCancel(ctrl.SetupSignalHandler())
+	defer stop()
+	have, err := controller.Detect(clientset.Discovery())
+	if err != nil {
+		setupLog.Error(err, "Failed to ask which APIs exist")
+		os.Exit(1)
+	}
+	setupLog.Info("Optional APIs", "gateway", have.Gateway, "addons", have.Addons, "cloud", have.Cloud)
+	if err := mgr.Add(&controller.CapabilityWatcher{
+		Discovery: clientset.Discovery(), Have: have, Every: 15 * time.Second, Stop: stop,
+	}); err != nil {
+		setupLog.Error(err, "Failed to watch for optional APIs")
+		os.Exit(1)
+	}
+
 	if err := (&controller.EnvironmentReconciler{
 		Client:          mgr.GetClient(),
 		Scheme:          mgr.GetScheme(),
+		Have:            have,
+		Public:          public,
 		Logs:            controller.PodLogs{Clientset: clientset},
 		SystemNamespace: systemNamespace,
 	}).SetupWithManager(mgr); err != nil {
@@ -236,6 +268,25 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "environmentrecord")
 		os.Exit(1)
 	}
+	if err := (&controller.ConnectionsReconciler{
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		Discovery:       clientset.Discovery(),
+		Have:            have,
+		SystemNamespace: systemNamespace,
+		ClusterName:     clusterName,
+		MockCloudHealth: mockCloudHealth,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "connections")
+		os.Exit(1)
+	}
+	// nolint:goconst
+	if os.Getenv("ENABLE_WEBHOOKS") != "false" {
+		if err := webhookv1alpha1.SetupConnectionsWebhookWithManager(mgr); err != nil {
+			setupLog.Error(err, "Failed to create webhook", "webhook", "Connections")
+			os.Exit(1)
+		}
+	}
 	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
@@ -248,7 +299,7 @@ func main() {
 	}
 
 	setupLog.Info("Starting manager")
-	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}

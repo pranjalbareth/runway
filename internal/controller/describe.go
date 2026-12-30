@@ -26,8 +26,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
 	"github.com/pranjalbareth/runway/internal/activity"
 )
 
@@ -65,10 +67,49 @@ func settingsOf(obj client.Object) map[string]string {
 		if len(o.Spec.Ports) > 0 {
 			return map[string]string{activity.SettingPort: fmt.Sprint(o.Spec.Ports[0].Port)}
 		}
+	case *corev1.Namespace:
+		if o.Labels[runwayv1alpha1.LabelPublic] != "" {
+			return map[string]string{activity.SettingPublic: "allowed"}
+		}
+	case *unstructured.Unstructured:
+		return unstructuredSettings(o)
 	case *corev1.Secret:
 		return map[string]string{activity.SettingKeys: strings.Join(slices.Sorted(maps.Keys(o.Data)), ", ")}
 	}
 	return map[string]string{}
+}
+
+func unstructuredSettings(u *unstructured.Unstructured) map[string]string {
+	if u.GetKind() == httpRouteKind.Kind {
+		hostnames, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "hostnames")
+		out := map[string]string{activity.SettingHostname: strings.Join(hostnames, ", ")}
+		rules, _, _ := unstructured.NestedSlice(u.Object, "spec", "rules")
+		for _, rule := range rules {
+			backends, _, _ := unstructured.NestedSlice(rule.(map[string]any), "backendRefs")
+			for _, b := range backends {
+				to := b.(map[string]any)
+				out[activity.SettingTo] = fmt.Sprintf("%v on port %v", to[fieldName], to["port"])
+			}
+		}
+		return out
+	}
+	// An add-on object: every simple setting it has.
+	out := map[string]string{}
+	spec, _, _ := unstructured.NestedMap(u.Object, "spec")
+	for k, v := range spec {
+		switch v := v.(type) {
+		case string:
+			out[k] = v
+		case bool:
+			out[k] = fmt.Sprint(v)
+		}
+	}
+	for a, o := range addonObjects {
+		if o.gvk.Kind == u.GetKind() {
+			out[activity.SettingAddon] = string(a)
+		}
+	}
+	return out
 }
 
 func deploymentSettings(d *appsv1.Deployment) map[string]string {
