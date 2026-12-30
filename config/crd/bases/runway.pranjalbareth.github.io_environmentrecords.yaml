@@ -326,6 +326,10 @@ spec:
                 required:
                 - template
                 type: object
+              logsNamespace:
+                description: 'logsNamespace is where that Secret is: the namespace
+                  Runway runs in.'
+                type: string
               logsSecret:
                 description: |-
                   logsSecret names the Secret that holds the saved container logs. Only

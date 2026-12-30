@@ -78,7 +78,7 @@ func Mine(envs []runwayv1alpha1.Environment, user string) []runwayv1alpha1.Envir
 // PrintList writes the table for `kubectl runway list`.
 func PrintList(w io.Writer, envs []runwayv1alpha1.Environment, showOwner bool, now time.Time) error {
 	if len(envs) == 0 {
-		_, err := fmt.Fprintln(w, "No environments. Start one with: kubectl apply -f environment.yaml")
+		_, err := fmt.Fprintln(w, "No environments. Start one with: kubectl runway create NAME --template TEMPLATE")
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)

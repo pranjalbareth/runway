@@ -40,6 +40,7 @@ import (
 
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
 	"github.com/pranjalbareth/runway/internal/activity"
+	"github.com/pranjalbareth/runway/internal/plan"
 )
 
 // fakeLogs stands in for the kubelet, which envtest does not run.
@@ -136,6 +137,21 @@ var _ = Describe("Activity log", func() {
 		h.reconcile(envName)
 		Expect(recordOf(env).ResourceVersion).To(Equal(rec.ResourceVersion), "nothing happened, so nothing is written")
 		Expect(h.drainEvents()).To(BeEmpty())
+	})
+
+	It("creates exactly what the preview promised", func() {
+		h.provision(envName)
+		tmpl := &runwayv1alpha1.EnvironmentTemplate{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: tmplName}, tmpl)).To(Succeed())
+		p, err := plan.Resolve(env, tmpl)
+		Expect(err).NotTo(HaveOccurred())
+		items := p.Preview(envName)
+		promised := make([]string, 0, len(items)+1)
+		promised = append(promised, "Requested Environment/"+envName)
+		for _, item := range items {
+			promised = append(promised, "Created "+item.Kind+"/"+item.Name)
+		}
+		Expect(entries(recordOf(env))).To(ConsistOf(promised))
 	})
 
 	It("loses nothing when the controller stops between creating and recording", func() {

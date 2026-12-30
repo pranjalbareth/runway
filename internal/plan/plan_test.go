@@ -159,3 +159,35 @@ func TestResolveReportsEveryProblemAtOnce(t *testing.T) {
 		t.Error("no error must unpack to nothing")
 	}
 }
+
+// internal/controller checks the preview against a real environment. This
+// covers what an ordinary one does not have.
+func TestPreviewListsAddonsAndThePublicAddress(t *testing.T) {
+	env := &runwayv1alpha1.Environment{Spec: runwayv1alpha1.EnvironmentSpec{
+		PublicURL: true, Addons: []runwayv1alpha1.AddonName{runwayv1alpha1.AddonPostgres, runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue},
+	}}
+	tmpl := template()
+	tmpl.Spec.AllowPublicURL = true
+	tmpl.Spec.Addons = nil
+	for _, a := range env.Spec.Addons {
+		tmpl.Spec.Addons = append(tmpl.Spec.Addons, runwayv1alpha1.TemplateAddon{Name: a})
+	}
+	p, err := Resolve(env, tmpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, item := range p.Preview("pr-1") {
+		seen[item.Kind]++
+		if item.Why == "" {
+			t.Errorf("%s has no explanation", item.Kind)
+		}
+	}
+	for kind, want := range map[string]int{
+		"Namespace": 1, "NetworkPolicy": 2, "HTTPRoute": 1, "Deployment": len(p.Components) + 1, "S3 bucket": 1, "SQS queue": 2, "IAM user": 1,
+	} {
+		if seen[kind] != want {
+			t.Errorf("%d %s, want %d", seen[kind], kind, want)
+		}
+	}
+}

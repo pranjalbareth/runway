@@ -436,6 +436,17 @@ func (l *Log) merge(e runwayv1alpha1.LogEntry) bool {
 	return false
 }
 
+const logSuffix = ".log"
+
+// LogKey is where the saved container log of a component is in the private Secret.
+func LogKey(component string) string { return component + logSuffix }
+
+// ComponentOfLog reverses LogKey. The Secret also holds the fingerprint key,
+// which is not a log.
+func ComponentOfLog(key string) (component string, isLog bool) {
+	return strings.CutSuffix(key, logSuffix)
+}
+
 func startedIf(yes bool, t metav1.Time) *metav1.Time {
 	if !yes {
 		return nil

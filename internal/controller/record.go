@@ -51,7 +51,6 @@ const (
 	DefaultSystemNamespace = "runway-system"
 
 	fingerprintKey = "fingerprint-key"
-	logKeySuffix   = ".log"
 
 	savedLogLines = 200
 	savedLogBytes = 64 * 1024
@@ -222,7 +221,7 @@ func (r *EnvironmentReconciler) saveContainerLogs(ctx context.Context, env *runw
 			logf.FromContext(ctx).Info("Could not read a container log", "pod", pod.Name, "error", err.Error())
 			continue
 		}
-		saved[component+logKeySuffix] = tail(mask(text, hidden), savedLogBytes)
+		saved[activity.LogKey(component)] = tail(mask(text, hidden), savedLogBytes)
 	}
 	maps.Copy(secret.Data, saved)
 	if err := r.Update(ctx, secret); err != nil {
@@ -231,7 +230,7 @@ func (r *EnvironmentReconciler) saveContainerLogs(ctx context.Context, env *runw
 	if err := r.letOwnerReadLogs(ctx, env, log.Record, secret.Name); err != nil {
 		return err
 	}
-	log.Record.Spec.LogsSecret = secret.Name
+	log.Record.Spec.LogsSecret, log.Record.Spec.LogsNamespace = secret.Name, secret.Namespace
 	return nil
 }
 

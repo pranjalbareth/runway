@@ -422,7 +422,7 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, f *findings
 		return false, err
 	}
 	if env.Spec.Owner != "" {
-		binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "runway-owner", Namespace: nsName}}
+		binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: plan.OwnerBindingName, Namespace: nsName}}
 		if err := r.ensure(ctx, f, binding, func() { mutateRoleBinding(binding, env) }); err != nil {
 			return false, err
 		}

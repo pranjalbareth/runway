@@ -242,6 +242,9 @@ type EnvironmentRecordSpec struct {
 	// the owner and administrators may read it.
 	// +optional
 	LogsSecret string `json:"logsSecret,omitempty"`
+	// logsNamespace is where that Secret is: the namespace Runway runs in.
+	// +optional
+	LogsNamespace string `json:"logsNamespace,omitempty"`
 }
 
 // +kubebuilder:object:root=true
