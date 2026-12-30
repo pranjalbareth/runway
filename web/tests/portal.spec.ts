@@ -101,7 +101,7 @@ test('a person provisions, watches, extends, customizes and deletes', async ({ p
   await test.step('delete it, and find it in the archive', async () => {
     await page.getByRole('button', { name: 'Delete' }).click();
     await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(page.getByText('it is in the archive').or(page.getByText('If it has ended'))).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByText(`${name} is gone.`)).toBeVisible({ timeout: 120_000 });
     // The page asked for an environment that is gone. That 404 is the answer.
     complaints = complaints.filter((c) => !c.includes('404'));
     await page.getByRole('link', { name: 'archive', exact: true }).click();

@@ -39,7 +39,8 @@ export const useIsLive = () => useSyncExternalStore((tell) => { states.add(tell)
 let onSignedOut = () => { /* set by App */ };
 export const whenSignedOut = (f: () => void) => { onSignedOut = f; };
 
-type Loaded<T> = { data?: T; error?: string };
+/** gone: the cluster answered that it does not exist, or not any more. */
+type Loaded<T> = { data?: T; error?: string; gone?: boolean };
 
 /**
  * Reads path now, and again whenever one of `on` changes: a kind such as
@@ -59,8 +60,11 @@ export function useLoad<T>(path: string, on: string[], every = 0): Loaded<T> {
         (e: unknown) => {
           if (stop.signal.aborted) return;
           if (e instanceof Problem && e.status === 401) onSignedOut();
+          const gone = e instanceof Problem && e.status === 404;
+          // Stop asking for it. If it comes back, the event stream says so.
+          if (gone) clearInterval(timer);
           // Keep showing the last good answer below the error.
-          setState((old) => ({ path, data: old.path === path ? old.data : undefined, error: e instanceof Error ? e.message : String(e) }));
+          setState((old) => ({ path, data: old.path === path ? old.data : undefined, error: e instanceof Error ? e.message : String(e), gone }));
         },
       );
     };
@@ -70,9 +74,9 @@ export function useLoad<T>(path: string, on: string[], every = 0): Loaded<T> {
       // Changes come in bursts. One read shortly after the first is enough.
       if (mine) waiting ??= setTimeout(read, 200);
     };
+    const timer = every ? setInterval(read, every * 1000) : undefined;
     read();
     changes.add(changed);
-    const timer = every ? setInterval(read, every * 1000) : undefined;
     return () => {
       stop.abort();
       changes.delete(changed);

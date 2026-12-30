@@ -7,11 +7,14 @@ import { addonWords, cloudWords, lasting, person } from '../words.ts';
 
 export function EnvironmentPage({ name, session }: { name: string; session: Session }) {
   // Pods send no events of their own here, so they are read every few seconds.
-  const { data: d, error } = useLoad<Detail>(`environments/${name}`, [`environment/${name}`, 'record'], 5);
+  const { data: d, error, gone } = useLoad<Detail>(`environments/${name}`, [`environment/${name}`, 'record'], 5);
   const entries = useEntries(d?.record?.metadata.name, d?.record?.spec.entries);
   const [trouble, setTrouble] = useState<string>();
   const [busy, setBusy] = useState(false);
 
+  if (d && gone) {
+    return <Page title={name}><Empty><p>{name} is gone.</p><p>What happened to it is in the <Link to="/archive">archive</Link>.</p></Empty></Page>;
+  }
   if (!d) {
     return <Page title={name}>{error ? <Empty><p>{error}</p><p>If it has ended, its log is in the <Link to="/archive">archive</Link>.</p></Empty> : <Loading />}</Page>;
   }
