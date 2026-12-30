@@ -172,28 +172,32 @@ var _ = Describe("Connections", Ordered, func() {
 		s := state(look(), runwayv1alpha1.ConnectionMockCloud)
 		Expect(s.State).To(Equal(runwayv1alpha1.StateConnected))
 		Expect(s.Details).To(Equal(map[string]string{"region": testRegion, "account": "123456789012"}))
-		Expect(s.LastWorked.Time).To(BeTemporally("==", t0))
+		worked := clk.Now()
+		Expect(s.LastWorked.Time).To(BeTemporally("==", worked))
 
 		By("not trusting an old answer: each look asks again")
 		clk.Step(connectionCheck)
 		Expect(state(look(), runwayv1alpha1.ConnectionMockCloud).State).To(Equal(runwayv1alpha1.StateConnected))
+		status, _, _, _ := condition(probe("mockcloud"), "Synced")
+		Expect(status).To(BeEmpty(), "a new probe knows no answer")
+		clk.Step(connectionCheck)
 		clk.Step(connectionCheck + time.Second)
 		s = state(look(), runwayv1alpha1.ConnectionMockCloud)
 		Expect(s.State).To(Equal(runwayv1alpha1.StateOffline))
 		Expect(s.Message).To(Equal("MockCloud did not answer"))
-		Expect(s.LastWorked.Time).To(BeTemporally("==", t0), "it still says when it last worked")
-		asked := nested(probe("mockcloud"), "spec", "forProvider", "tags", askedTag)
-		Expect(asked).To(Equal(clk.Now().UTC().Format(time.RFC3339)), "a lost answer must not leave it waiting forever")
-
+		Expect(s.LastWorked.Time).To(BeTemporally("==", worked), "it still says when it last worked")
 		By("naming refused credentials")
 		answer("mockcloud", "False", "api error InvalidClientTokenId: The security token included in the request is invalid")
 		Expect(state(look(), runwayv1alpha1.ConnectionMockCloud).Message).To(Equal("MockCloud refused Runway's credentials"))
 
-		By("noticing a dead health endpoint at once")
+		By("noticing that it recovered, on the same probe")
 		answer("mockcloud", "True", "")
 		Expect(state(look(), runwayv1alpha1.ConnectionMockCloud).State).To(Equal(runwayv1alpha1.StateConnected))
-		alive = false
+
+		By("noticing a dead health endpoint at once")
+		look()
 		answer("mockcloud", "True", "")
+		alive = false
 		conns := look()
 		Expect(state(conns, runwayv1alpha1.ConnectionMockCloud).State).To(Equal(runwayv1alpha1.StateOffline))
 

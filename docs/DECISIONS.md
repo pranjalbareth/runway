@@ -205,3 +205,16 @@ A `ManagedResourceActivationPolicy` names six. The provider brings hundreds.
 
 **Postgres runs without a volume.**
 The data is throwaway by design. If the pod restarts the database is empty.
+
+## A new probe for every cloud check
+
+**What.** To check a cloud, the controller creates an observe-only IAM user
+object, reads the provider's answer once and deletes the object. After a
+failure the object stays until the provider succeeds.
+
+**Why.** The first version kept one object and compared the generation in the
+provider's answer. On the real cluster the provider stopped writing that
+generation after an outage, and MockCloud stayed "offline" for ever.
+
+**Rejected.** The annotation `crossplane.io/reconcile-requested-at`. Provider
+v2.11.0 has the status field for it, but did not fill it in when I tried.

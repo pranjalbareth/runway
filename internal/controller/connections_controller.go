@@ -363,11 +363,10 @@ func (r *ConnectionsReconciler) checkAWS(ctx context.Context, s *runwayv1alpha1.
 // checkCloud reads one IAM user through a provider config.
 //
 // The user is an observe-only managed resource: Crossplane reads it and never
-// creates, changes or deletes it. To get a fresh answer the question is asked
-// again on every check, by writing the time into a field that an observe-only
-// resource ignores. That raises its generation, and the condition says which
-// generation it answers. So "Connected" always means a read that was asked
-// for less than a minute ago came back.
+// creates, changes or deletes it. Every answer is used once. After a success
+// the probe is deleted, and the next check makes a new one. A new probe has no
+// answer yet, so an old one can never pass for it. After a failure the probe
+// stays: Crossplane keeps trying, and its success is then a fresh answer too.
 func (r *ConnectionsReconciler) checkCloud(ctx context.Context, s *runwayv1alpha1.ConnectionStatus, backend runwayv1alpha1.CloudBackend) error {
 	name := backendWords(backend)
 	if !r.Have.Cloud {
@@ -400,27 +399,27 @@ func (r *ConnectionsReconciler) checkCloud(ctx context.Context, s *runwayv1alpha
 	}
 
 	asked, _ := time.Parse(time.RFC3339, nested(probe, "spec", "forProvider", "tags", askedTag))
-	status, _, message, answered := condition(probe, "Synced")
-	if answered != probe.GetGeneration() {
-		if now.Sub(asked) <= answerWithin {
-			return nil
-		}
-		// Ask again. An answer can get lost, and without a new question the
-		// provider has no reason to say anything.
-		offline(s, name+" did not answer")
-	} else if status == stateTrue {
-		details := map[string]string{activity.SettingRegion: config.GetAnnotations()[runwayv1alpha1.AnnotationRegion]}
-		if account := accountOf(nested(probe, "status", "atProvider", "arn")); account != "" {
-			details["account"] = account
-		}
-		connected(s, name+" answered", details)
-		at := metav1.NewTime(asked.UTC())
-		s.LastWorked = &at
-	} else {
+	status, _, message, _ := condition(probe, "Synced")
+	switch {
+	case status == "False":
 		offline(s, cloudProblem(name, message))
+		return nil
+	case status != stateTrue || probe.GetDeletionTimestamp() != nil:
+		// No answer yet, or the last one was used and the probe is on its way
+		// out. Crossplane needs the cloud for that too.
+		if now.Sub(asked) > answerWithin {
+			offline(s, name+" did not answer")
+		}
+		return nil
 	}
-	fillProbe(probe, config, now)
-	return client.IgnoreNotFound(r.Update(ctx, probe))
+	details := map[string]string{activity.SettingRegion: config.GetAnnotations()[runwayv1alpha1.AnnotationRegion]}
+	if account := accountOf(nested(probe, "status", "atProvider", "arn")); account != "" {
+		details["account"] = account
+	}
+	connected(s, name+" answered", details)
+	at := metav1.NewTime(now.UTC().Truncate(time.Second))
+	s.LastWorked = &at
+	return client.IgnoreNotFound(r.Delete(ctx, probe))
 }
 
 func fillProbe(probe, config *unstructured.Unstructured, now time.Time) {

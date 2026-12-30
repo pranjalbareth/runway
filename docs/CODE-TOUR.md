@@ -294,9 +294,8 @@ whether each of those things works right now.
 
 **Why this way.** "Connected" has to mean that a real call just succeeded. The
 controller has no cloud credentials, so it lets Crossplane read one IAM user.
-Each check writes the time into the probe, which raises its generation. The
-provider's answer names the generation it belongs to, so an old answer cannot
-pass for a new one.
+Every answer is used once: after a success the probe is deleted and the next
+check makes a new one, so an old answer cannot pass for a new one.
 
 **What breaks without it.** The page could not say why a template is switched
 off, and people would wait for a bucket that never comes.

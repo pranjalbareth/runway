@@ -75,7 +75,7 @@ test('a person provisions, watches, extends, customizes and deletes', async ({ p
     await expect(log).toContainText('Everything is up after', { timeout: 120_000 });
     await expect(page.getByRole('link', { name: `http://${name}.runway.localhost` })).toBeVisible();
     await log.getByText('Created Deployment "web"').click();
-    await expect(log.getByText('Configuration').first()).toBeVisible();
+    await expect(log.getByText('Configuration').filter({ visible: true })).toBeVisible();
     await page.getByRole('button', { name: /^Logs of web-/ }).first().click();
     await expect(page.getByText('Live', { exact: true })).toHaveCount(2);
     await healthy(page);

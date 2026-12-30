@@ -13,6 +13,11 @@ mkdir -p .kube
 PATH=$PWD/bin:$PATH
 
 step() { printf '\n==> %s\n' "$*"; }
+# load brings an image into the cluster, unless this tag is there already. Every
+# tag here names one build and is never reused.
+load() {
+  docker exec "$CLUSTER-control-plane" crictl inspecti -q "docker.io/library/$1" >/dev/null 2>&1 || kind load docker-image "$1" --name "$CLUSTER"
+}
 # fill replaces ${NAME} by its value, for the names given only.
 fill() { local text; text=$(cat "$1"); shift; for n in "$@"; do text=${text//\$\{$n\}/${!n}}; done; printf '%s\n' "$text"; }
 
@@ -25,11 +30,29 @@ if [ "$(kind version 2>/dev/null | cut -d' ' -f2)" != "$KIND_VERSION" ]; then
   (cd bin && curl -fsSL "$url.sha256sum" | sha256sum -c - && mv "$file" kind && chmod +x kind)
 fi
 
+# Before the cluster, because both need a lot of memory.
+step "Images of Runway and of MockCloud ${MOCKCLOUD_COMMIT:0:12}"
+docker build -q --provenance=false -t runway:dev . >/dev/null
+# The tag is the image's own ID, so a new build is always rolled out and an
+# unchanged one never restarts anything.
+RUNWAY_TAG=$(docker image inspect runway:dev --format '{{.Id}}' | cut -c8-19)
+docker tag runway:dev "runway:$RUNWAY_TAG"
+export MOCKCLOUD_TAG=${MOCKCLOUD_COMMIT:0:12}
+if ! docker image inspect "mockcloud:$MOCKCLOUD_TAG" >/dev/null 2>&1; then
+  # A checkout next to this one is used if it has the commit; otherwise GitHub.
+  if git -C "${MOCKCLOUD_DIR:-../mockcloud-runway}" cat-file -e "$MOCKCLOUD_COMMIT" 2>/dev/null; then
+    git -C "${MOCKCLOUD_DIR:-../mockcloud-runway}" archive "$MOCKCLOUD_COMMIT" | docker build -q -t "mockcloud:$MOCKCLOUD_TAG" -
+  else
+    docker build -q -t "mockcloud:$MOCKCLOUD_TAG" "$MOCKCLOUD_REPO.git#$MOCKCLOUD_COMMIT"
+  fi
+fi
+
 step "Cluster $CLUSTER"
 if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   fill hack/dev/kind.yaml PORTAL_PORT PUBLIC_PORT CONSOLE_PORT |
     kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --config -
 fi
+docker start "$CLUSTER-control-plane" >/dev/null # it stays off after a reboot
 kind export kubeconfig --name "$CLUSTER"
 # Only where the disk reads far ahead, which is WSL2. See the script.
 if [ "$(docker exec "$CLUSTER-control-plane" sh -c 'cat /sys/block/sd*/queue/read_ahead_kb 2>/dev/null | sort -n | tail -1')" -gt 1024 ] 2>/dev/null; then
@@ -55,26 +78,12 @@ if kubectl get clusterproviderconfig.aws.m.upbound.io aws >/dev/null 2>&1; then 
 fill config/crossplane/packages.yaml PROVIDER_AWS_VERSION PROVIDER_FAMILY_REPLICAS FUNCTION_GO_TEMPLATING_VERSION FUNCTION_AUTO_READY_VERSION | kubectl apply -f -
 kubectl apply -f config/crossplane/rbac.yaml -f config/crossplane/definitions.yaml -f config/crossplane/compositions.yaml
 
-step "MockCloud ${MOCKCLOUD_COMMIT:0:12}"
-export MOCKCLOUD_TAG=${MOCKCLOUD_COMMIT:0:12}
-if ! docker image inspect "mockcloud:$MOCKCLOUD_TAG" >/dev/null 2>&1; then
-  # A checkout next to this one is used if it has the commit; otherwise GitHub.
-  if git -C "${MOCKCLOUD_DIR:-../mockcloud-runway}" cat-file -e "$MOCKCLOUD_COMMIT" 2>/dev/null; then
-    git -C "${MOCKCLOUD_DIR:-../mockcloud-runway}" archive "$MOCKCLOUD_COMMIT" | docker build -q -t "mockcloud:$MOCKCLOUD_TAG" -
-  else
-    docker build -q -t "mockcloud:$MOCKCLOUD_TAG" "$MOCKCLOUD_REPO.git#$MOCKCLOUD_COMMIT"
-  fi
-fi
-kind load docker-image "mockcloud:$MOCKCLOUD_TAG" --name "$CLUSTER"
+step "MockCloud"
+load "mockcloud:$MOCKCLOUD_TAG"
 fill hack/dev/mockcloud.yaml MOCKCLOUD_TAG CONSOLE_PORT | kubectl apply -f -
 
 step "Runway"
-docker build -q --provenance=false -t runway:dev . >/dev/null
-# The tag is the image's own ID, so a new build is always rolled out and an
-# unchanged one never restarts anything.
-RUNWAY_TAG=$(docker image inspect runway:dev --format '{{.Id}}' | cut -c8-19)
-docker tag runway:dev "runway:$RUNWAY_TAG"
-kind load docker-image "runway:$RUNWAY_TAG" --name "$CLUSTER"
+load "runway:$RUNWAY_TAG"
 make -s kustomize
 kubectl -n cert-manager rollout status deployment/cert-manager-webhook --timeout=5m
 runway=$(bin/kustomize build hack/dev/runway | sed "s#image: .*controller:latest#image: runway:$RUNWAY_TAG#")
