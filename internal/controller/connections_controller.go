@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -442,6 +443,8 @@ func accountOf(arn string) string {
 	return ""
 }
 
+var requestID = regexp.MustCompile(`(?i)request ?id: [0-9a-z-]*,? *`)
+
 // cloudProblem turns a provider's error into a sentence.
 func cloudProblem(cloud, message string) string {
 	lower := strings.ToLower(message)
@@ -458,6 +461,9 @@ func cloudProblem(cloud, message string) string {
 	if strings.Contains(lower, "accessdenied") || strings.Contains(lower, "not authorized") {
 		return cloud + " does not allow Runway to do this"
 	}
+	// Every attempt has its own request ID. Without this the log would take
+	// each retry for a new problem.
+	message = requestID.ReplaceAllString(message, "")
 	// The useful part of a wrapped error is at its end.
 	const longest = 200
 	if len(message) > longest {

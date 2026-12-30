@@ -240,6 +240,7 @@ var _ = DescribeTable("a provider's error in plain words",
 	Entry("credentials", "api error SignatureDoesNotMatch: ...", "AWS refused Runway's credentials"),
 	Entry("rights", "User is not authorized to perform iam:GetUser", "AWS does not allow Runway to do this"),
 	Entry("nothing yet", "", "AWS has not finished yet"),
+	Entry("a request ID, which differs each time", "StatusCode: 409, RequestID: 56033b44-10, DeleteConflict: in use", "StatusCode: 409, DeleteConflict: in use"),
 	Entry("anything else", "BucketAlreadyExists", "BucketAlreadyExists"),
 	Entry("a very long one", strings.Repeat("a", 300)+" the end", "..."+strings.Repeat("a", 192)+" the end"),
 )

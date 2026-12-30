@@ -11,7 +11,9 @@
 set -euo pipefail
 disk=/var/images.ext4
 store=/var/lib/containerd
-if mountpoint -q "$store" && findmnt -no SOURCE "$store" | grep -q loop; then exit 0; fi
+# Looks for the unit and not for the mount: right after the node starts, the
+# disk is there but not mounted yet, and it must not be formatted again.
+if [ -e /etc/systemd/system/image-disk.service ]; then exit 0; fi
 
 systemctl stop kubelet containerd
 pkill -f containerd-shim || true
