@@ -517,8 +517,9 @@ spec:
 				if namespace != "" {
 					args = append(args, "-n", namespace)
 				}
-				// can-i exits 1 for "no"; only the printed answer matters.
-				out, _ := exec.Command("kubectl", args...).CombinedOutput()
+				// can-i exits 1 for "no"; only the answer matters, which is all that
+				// goes to stdout. Newer kubectl versions also print warnings.
+				out, _ := exec.Command("kubectl", args...).Output()
 				return strings.TrimSpace(string(out))
 			}
 			By("checking a made-up user that holds nothing but what Runway grants")
