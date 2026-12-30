@@ -1,0 +1,157 @@
+{{- if .Values.crd.enabled }}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    {{- if .Values.crd.keep }}
+    "helm.sh/resource-policy": keep
+    {{- end }}
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: connections.runway.pranjalbareth.github.io
+spec:
+  group: runway.pranjalbareth.github.io
+  names:
+    kind: Connections
+    listKind: ConnectionsList
+    plural: connections
+    singular: connections
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.cloudBackend
+      name: Cloud
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Connections says what Runway is connected to, and which cloud new
+          environments use. There is exactly one, called "default".
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec is what an admin decides.
+            properties:
+              cloudBackend:
+                default: mockcloud
+                description: |-
+                  cloudBackend is where the buckets and queues of new environments are
+                  created. Environments that exist already stay where they are.
+                enum:
+                - mockcloud
+                - aws
+                - none
+                type: string
+            type: object
+          status:
+            description: status is written by the controller.
+            properties:
+              changes:
+                description: changes are the last 50 changes, oldest first.
+                items:
+                  description: ConnectionChange is one line of history.
+                  properties:
+                    from:
+                      description: from is the old value.
+                      type: string
+                    message:
+                      description: message is the sentence shown in the activity list.
+                      type: string
+                    time:
+                      description: time it was noticed.
+                      format: date-time
+                      type: string
+                    to:
+                      description: to is the new value.
+                      type: string
+                    user:
+                      description: user who changed it. Empty for states, which nobody
+                        changes by hand.
+                      type: string
+                    what:
+                      description: 'what changed: "cloudBackend" or the name of a
+                        connection.'
+                      type: string
+                  required:
+                  - message
+                  - time
+                  - to
+                  - what
+                  type: object
+                maxItems: 50
+                type: array
+              cloudBackend:
+                description: cloudBackend is the last value the controller saw, to
+                  notice a change.
+                enum:
+                - mockcloud
+                - aws
+                - none
+                type: string
+              connections:
+                description: connections holds one entry per connection.
+                items:
+                  description: ConnectionStatus is what is known about one connection.
+                  properties:
+                    details:
+                      additionalProperties:
+                        type: string
+                      description: details are facts worth showing, such as a version
+                        or an account ID.
+                      type: object
+                    lastChecked:
+                      description: lastChecked is when this was last looked at.
+                      format: date-time
+                      type: string
+                    lastWorked:
+                      description: lastWorked is when a check last succeeded.
+                      format: date-time
+                      type: string
+                    message:
+                      description: message explains the state in one sentence.
+                      type: string
+                    name:
+                      description: name of the connection.
+                      type: string
+                    state:
+                      description: state is Connected, Offline or NotSetUp.
+                      enum:
+                      - Connected
+                      - Offline
+                      - NotSetUp
+                      type: string
+                  required:
+                  - lastChecked
+                  - name
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: there is only one Connections object and its name is default
+          rule: self.metadata.name == 'default'
+    served: true
+    storage: true
+    subresources:
+      status: {}
+{{- end }}

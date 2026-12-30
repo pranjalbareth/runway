@@ -1,0 +1,40 @@
+apiVersion: rbac.authorization.k8s.io/v1
+{{- if .Values.rbac.namespaced }}
+kind: Role
+{{- else }}
+kind: ClusterRole
+{{- end }}
+metadata:
+{{- if .Values.rbac.namespaced }}
+  namespace: {{ .Release.Namespace }}
+{{- end }}
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+  name: {{ include "runway.resourceName" (dict "suffix" "environment-owner-view" "context" $) }}
+rules:
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - httproutes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - addons.runway.pranjalbareth.github.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - s3.aws.m.upbound.io
+  - sqs.aws.m.upbound.io
+  - iam.aws.m.upbound.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch

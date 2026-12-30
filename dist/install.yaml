@@ -12,6 +12,584 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
+  name: connections.runway.pranjalbareth.github.io
+spec:
+  group: runway.pranjalbareth.github.io
+  names:
+    kind: Connections
+    listKind: ConnectionsList
+    plural: connections
+    singular: connections
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.cloudBackend
+      name: Cloud
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Connections says what Runway is connected to, and which cloud new
+          environments use. There is exactly one, called "default".
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec is what an admin decides.
+            properties:
+              cloudBackend:
+                default: mockcloud
+                description: |-
+                  cloudBackend is where the buckets and queues of new environments are
+                  created. Environments that exist already stay where they are.
+                enum:
+                - mockcloud
+                - aws
+                - none
+                type: string
+            type: object
+          status:
+            description: status is written by the controller.
+            properties:
+              changes:
+                description: changes are the last 50 changes, oldest first.
+                items:
+                  description: ConnectionChange is one line of history.
+                  properties:
+                    from:
+                      description: from is the old value.
+                      type: string
+                    message:
+                      description: message is the sentence shown in the activity list.
+                      type: string
+                    time:
+                      description: time it was noticed.
+                      format: date-time
+                      type: string
+                    to:
+                      description: to is the new value.
+                      type: string
+                    user:
+                      description: user who changed it. Empty for states, which nobody
+                        changes by hand.
+                      type: string
+                    what:
+                      description: 'what changed: "cloudBackend" or the name of a
+                        connection.'
+                      type: string
+                  required:
+                  - message
+                  - time
+                  - to
+                  - what
+                  type: object
+                maxItems: 50
+                type: array
+              cloudBackend:
+                description: cloudBackend is the last value the controller saw, to
+                  notice a change.
+                enum:
+                - mockcloud
+                - aws
+                - none
+                type: string
+              connections:
+                description: connections holds one entry per connection.
+                items:
+                  description: ConnectionStatus is what is known about one connection.
+                  properties:
+                    details:
+                      additionalProperties:
+                        type: string
+                      description: details are facts worth showing, such as a version
+                        or an account ID.
+                      type: object
+                    lastChecked:
+                      description: lastChecked is when this was last looked at.
+                      format: date-time
+                      type: string
+                    lastWorked:
+                      description: lastWorked is when a check last succeeded.
+                      format: date-time
+                      type: string
+                    message:
+                      description: message explains the state in one sentence.
+                      type: string
+                    name:
+                      description: name of the connection.
+                      type: string
+                    state:
+                      description: state is Connected, Offline or NotSetUp.
+                      enum:
+                      - Connected
+                      - Offline
+                      - NotSetUp
+                      type: string
+                  required:
+                  - lastChecked
+                  - name
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: there is only one Connections object and its name is default
+          rule: self.metadata.name == 'default'
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: environmentrecords.runway.pranjalbareth.github.io
+spec:
+  group: runway.pranjalbareth.github.io
+  names:
+    kind: EnvironmentRecord
+    listKind: EnvironmentRecordList
+    plural: environmentrecords
+    shortNames:
+    - envrec
+    singular: environmentrecord
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.environment
+      name: Environment
+      type: string
+    - jsonPath: .spec.template
+      name: Template
+      type: string
+    - jsonPath: .spec.owner
+      name: Owner
+      type: string
+    - jsonPath: .spec.created
+      name: Created
+      type: string
+    - jsonPath: .spec.ended
+      name: Ended
+      type: string
+    - jsonPath: .spec.outcome
+      name: Outcome
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: EnvironmentRecord is the Schema for the environmentrecords API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec holds the log.
+            properties:
+              addons:
+                description: addons it last had.
+                items:
+                  description: RecordedAddon is an add-on and where it ran.
+                  properties:
+                    backend:
+                      description: backend it ran on.
+                      enum:
+                      - cluster
+                      - mockcloud
+                      - aws
+                      type: string
+                    name:
+                      description: name of the add-on.
+                      enum:
+                      - postgres
+                      - bucket
+                      - queue
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+              created:
+                description: created is when the Environment was created.
+                format: date-time
+                type: string
+              droppedEntries:
+                description: droppedEntries counts entries removed to make room.
+                format: int64
+                type: integer
+              ended:
+                description: ended is when everything was gone. Empty while the Environment
+                  exists.
+                format: date-time
+                type: string
+              endedBy:
+                description: 'endedBy is who ended it: a username, "runway" or "unknown".'
+                type: string
+              entries:
+                description: entries is the log, oldest first.
+                items:
+                  description: LogEntry is one line of the activity log.
+                  properties:
+                    action:
+                      description: action says what kind of thing happened.
+                      enum:
+                      - Requested
+                      - Created
+                      - Changed
+                      - Ready
+                      - Edited
+                      - Extended
+                      - Repaired
+                      - Failed
+                      - Expired
+                      - Deleted
+                      - Closed
+                      type: string
+                    actor:
+                      description: actor is a username, "runway" or "unknown".
+                      type: string
+                    backend:
+                      description: 'backend the object lives on: cluster, mockcloud
+                        or aws.'
+                      enum:
+                      - cluster
+                      - mockcloud
+                      - aws
+                      type: string
+                    changes:
+                      description: changes lists old and new values.
+                      items:
+                        description: Change is one setting that went from one value
+                          to another.
+                        properties:
+                          field:
+                            description: field that changed.
+                            type: string
+                          from:
+                            description: from is the old value. Empty when there was
+                              none.
+                            type: string
+                          to:
+                            description: to is the new value. Empty when it was removed.
+                            type: string
+                        required:
+                        - field
+                        type: object
+                      type: array
+                    config:
+                      additionalProperties:
+                        type: string
+                      description: config holds the settings of a new object. Never
+                        values of variables.
+                      type: object
+                    duration:
+                      description: duration is finished minus started, for example
+                        "41s".
+                      type: string
+                    finished:
+                      description: finished is when it was done.
+                      format: date-time
+                      type: string
+                    id:
+                      description: id counts up from 1 and never repeats within a
+                        record.
+                      format: int64
+                      type: integer
+                    message:
+                      description: message is the whole entry as one plain sentence.
+                      type: string
+                    object:
+                      description: object the entry is about.
+                      properties:
+                        kind:
+                          description: kind of the object, for example "Deployment"
+                            or "S3 bucket".
+                          type: string
+                        name:
+                          description: name of the object.
+                          type: string
+                        namespace:
+                          description: namespace of the object, when it has one.
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    reason:
+                      description: reason says why it happened.
+                      type: string
+                    result:
+                      description: result is Succeeded or Failed.
+                      type: string
+                    started:
+                      description: started is when something that takes time began.
+                      format: date-time
+                      type: string
+                    time:
+                      description: time the entry was written.
+                      format: date-time
+                      type: string
+                    via:
+                      description: 'via says who created the object: runway directly,
+                        or crossplane.'
+                      type: string
+                  required:
+                  - action
+                  - actor
+                  - id
+                  - message
+                  - object
+                  - result
+                  - time
+                  type: object
+                type: array
+              environment:
+                description: environment is the name of the Environment.
+                type: string
+              lastID:
+                description: lastID is the id of the newest entry.
+                format: int64
+                type: integer
+              lastSpec:
+                description: |-
+                  lastSpec is the last spec Runway saw, so that edits can be worked out by
+                  comparing. Values of variables are replaced by keyed fingerprints.
+                properties:
+                  addons:
+                    description: addons are backing services to add, from those the
+                      template allows.
+                    items:
+                      description: AddonName is a backing service an environment can
+                        ask for.
+                      enum:
+                      - postgres
+                      - bucket
+                      - queue
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                  components:
+                    description: components override parts of the template, by component
+                      name.
+                    items:
+                      description: ComponentOverride changes one component of the
+                        template.
+                      properties:
+                        env:
+                          description: env adds variables, or replaces template variables
+                            with the same name.
+                          items:
+                            description: |-
+                              EnvVar is one plain environment variable. It is not a place for secrets:
+                              anyone who may read the template or the Environment can read the value.
+                            properties:
+                              name:
+                                description: name of the variable.
+                                maxLength: 128
+                                pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                                type: string
+                              value:
+                                description: value of the variable. $(OTHER) refers
+                                  to a variable an add-on provides.
+                                maxLength: 4096
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          maxItems: 30
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
+                        image:
+                          description: image replaces the template's container image.
+                          maxLength: 255
+                          type: string
+                        name:
+                          description: name of the template component to change.
+                          maxLength: 30
+                          minLength: 1
+                          type: string
+                        replicas:
+                          description: replicas replaces the template's number of
+                            pods.
+                          format: int32
+                          maximum: 10
+                          minimum: 1
+                          type: integer
+                      required:
+                      - name
+                      type: object
+                    maxItems: 4
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  owner:
+                    description: |-
+                      owner is the user who gets edit rights in the environment's namespace.
+                      The defaulting webhook sets it to the authenticated user on create.
+                    type: string
+                  publicURL:
+                    description: publicURL gives the environment an address outside
+                      the cluster.
+                    type: boolean
+                  size:
+                    description: size is one of the template's sizes. Defaults to
+                      the first.
+                    maxLength: 20
+                    type: string
+                  template:
+                    description: template is the name of the EnvironmentTemplate to
+                      build from.
+                    minLength: 1
+                    type: string
+                  ttl:
+                    description: |-
+                      ttl is how long the environment lives, counted from its creation.
+                      To extend an environment, raise this value. Defaults to 24h.
+                    type: string
+                required:
+                - template
+                type: object
+              logsNamespace:
+                description: 'logsNamespace is where that Secret is: the namespace
+                  Runway runs in.'
+                type: string
+              logsSecret:
+                description: |-
+                  logsSecret names the Secret that holds the saved container logs. Only
+                  the owner and administrators may read it.
+                type: string
+              objects:
+                description: objects is what the log says exists right now.
+                items:
+                  description: |-
+                    RecordedObject is an object the record knows about. Comparing this list
+                    with the cluster is how Runway finds out what is not in the log yet.
+                  properties:
+                    backend:
+                      description: backend the object lives on.
+                      enum:
+                      - cluster
+                      - mockcloud
+                      - aws
+                      type: string
+                    config:
+                      additionalProperties:
+                        type: string
+                      description: config is the object's settings as last recorded.
+                      type: object
+                    kind:
+                      description: kind of the object, for example "Deployment" or
+                        "S3 bucket".
+                      type: string
+                    name:
+                      description: name of the object.
+                      type: string
+                    namespace:
+                      description: namespace of the object, when it has one.
+                      type: string
+                    pendingSince:
+                      description: pendingSince is set while the object is starting
+                        or not working.
+                      format: date-time
+                      type: string
+                    problem:
+                      description: problem is the last problem written to the log.
+                      type: string
+                    uid:
+                      description: uid tells this object from an earlier one with
+                        the same name.
+                      type: string
+                    via:
+                      description: via says who created the object.
+                      type: string
+                  required:
+                  - kind
+                  - name
+                  - uid
+                  type: object
+                type: array
+              outcome:
+                description: 'outcome is how it ended: Expired or Deleted.'
+                type: string
+              owner:
+                description: owner of the Environment.
+                type: string
+              pendingSince:
+                description: pendingSince is set while the environment as a whole
+                  is not ready.
+                format: date-time
+                type: string
+              problem:
+                description: problem is the last problem of the environment as a whole.
+                type: string
+              publicURL:
+                description: publicURL says whether it last had a public address.
+                type: boolean
+              size:
+                description: size it last had.
+                type: string
+              template:
+                description: template it was built from.
+                type: string
+              uid:
+                description: uid of the Environment. A reused name gets its own record.
+                type: string
+            required:
+            - created
+            - environment
+            - template
+            - uid
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
   name: environments.runway.pranjalbareth.github.io
 spec:
   group: runway.pranjalbareth.github.io
@@ -37,7 +615,7 @@ spec:
     - jsonPath: .status.expiresAt
       name: Expires
       type: string
-    - jsonPath: .status.url
+    - jsonPath: .status.externalURL
       name: URL
       priority: 1
       type: string
@@ -66,18 +644,88 @@ spec:
           spec:
             description: spec defines the desired state of Environment
             properties:
+              addons:
+                description: addons are backing services to add, from those the template
+                  allows.
+                items:
+                  description: AddonName is a backing service an environment can ask
+                    for.
+                  enum:
+                  - postgres
+                  - bucket
+                  - queue
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              components:
+                description: components override parts of the template, by component
+                  name.
+                items:
+                  description: ComponentOverride changes one component of the template.
+                  properties:
+                    env:
+                      description: env adds variables, or replaces template variables
+                        with the same name.
+                      items:
+                        description: |-
+                          EnvVar is one plain environment variable. It is not a place for secrets:
+                          anyone who may read the template or the Environment can read the value.
+                        properties:
+                          name:
+                            description: name of the variable.
+                            maxLength: 128
+                            pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                            type: string
+                          value:
+                            description: value of the variable. $(OTHER) refers to
+                              a variable an add-on provides.
+                            maxLength: 4096
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      maxItems: 30
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                    image:
+                      description: image replaces the template's container image.
+                      maxLength: 255
+                      type: string
+                    name:
+                      description: name of the template component to change.
+                      maxLength: 30
+                      minLength: 1
+                      type: string
+                    replicas:
+                      description: replicas replaces the template's number of pods.
+                      format: int32
+                      maximum: 10
+                      minimum: 1
+                      type: integer
+                  required:
+                  - name
+                  type: object
+                maxItems: 4
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               owner:
                 description: |-
                   owner is the user who gets edit rights in the environment's namespace.
                   The defaulting webhook sets it to the authenticated user on create.
                 type: string
-              parameters:
-                description: parameters override values from the template.
-                properties:
-                  image:
-                    description: image overrides the template's container image.
-                    type: string
-                type: object
+              publicURL:
+                description: publicURL gives the environment an address outside the
+                  cluster.
+                type: boolean
+              size:
+                description: size is one of the template's sizes. Defaults to the
+                  first.
+                maxLength: 20
+                type: string
               template:
                 description: template is the name of the EnvironmentTemplate to build
                   from.
@@ -94,6 +742,45 @@ spec:
           status:
             description: status defines the observed state of Environment
             properties:
+              addons:
+                description: addons reports each backing service.
+                items:
+                  description: AddonStatus is what is known about one add-on.
+                  properties:
+                    backend:
+                      description: backend it was created on. It never changes afterwards.
+                      enum:
+                      - cluster
+                      - mockcloud
+                      - aws
+                      type: string
+                    message:
+                      description: message says what is being waited for, or what
+                        went wrong.
+                      type: string
+                    name:
+                      description: name of the add-on.
+                      enum:
+                      - postgres
+                      - bucket
+                      - queue
+                      type: string
+                    ready:
+                      description: ready is true once the add-on can be used.
+                      type: boolean
+                    secretName:
+                      description: |-
+                        secretName is the Secret in the environment's namespace that holds the
+                        connection details. The details themselves are never copied here.
+                      type: string
+                  required:
+                  - name
+                  - ready
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               conditions:
                 description: conditions holds the Ready condition.
                 items:
@@ -160,6 +847,11 @@ spec:
                   on the first reconcile at or after this time.
                 format: date-time
                 type: string
+              externalURL:
+                description: |-
+                  externalURL is the public address. It is set only once the Gateway has
+                  accepted the route, so an address shown here works.
+                type: string
               namespace:
                 description: namespace is the namespace created for this environment.
                 type: string
@@ -201,8 +893,8 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.image
-      name: Image
+    - jsonPath: .spec.title
+      name: Title
       type: string
     - jsonPath: .spec.maxTTL
       name: MaxTTL
@@ -236,67 +928,210 @@ spec:
           spec:
             description: spec defines the desired state of EnvironmentTemplate
             properties:
-              image:
-                description: image is the default container image.
-                minLength: 1
+              addons:
+                description: addons lists the add-ons that are allowed, and which
+                  are always included.
+                items:
+                  description: TemplateAddon allows one add-on in environments built
+                    from the template.
+                  properties:
+                    always:
+                      description: always adds it to every environment. Otherwise
+                        it is only offered.
+                      type: boolean
+                    name:
+                      description: name of the add-on.
+                      enum:
+                      - postgres
+                      - bucket
+                      - queue
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              allowPublicURL:
+                description: |-
+                  allowPublicURL lets an environment ask for a public address.
+                  If it is on, the entry component counts as ready only once it accepts
+                  connections on its port.
+                type: boolean
+              components:
+                description: components are the parts of the application.
+                items:
+                  description: |-
+                    TemplateComponent is one part of the application. It becomes one
+                    Deployment and one Service, both named after the component, so components
+                    reach each other at http://<name>:<port>.
+                  properties:
+                    args:
+                      description: |-
+                        args replaces the image's arguments. It lets a template run a small
+                        program on a stock public image instead of publishing its own.
+                      items:
+                        type: string
+                      maxItems: 20
+                      type: array
+                    command:
+                      description: command replaces the image's entrypoint.
+                      items:
+                        type: string
+                      maxItems: 20
+                      type: array
+                    env:
+                      description: env holds plain environment variables.
+                      items:
+                        description: |-
+                          EnvVar is one plain environment variable. It is not a place for secrets:
+                          anyone who may read the template or the Environment can read the value.
+                        properties:
+                          name:
+                            description: name of the variable.
+                            maxLength: 128
+                            pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                            type: string
+                          value:
+                            description: value of the variable. $(OTHER) refers to
+                              a variable an add-on provides.
+                            maxLength: 4096
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      maxItems: 30
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                    image:
+                      description: image is the default container image.
+                      maxLength: 255
+                      minLength: 1
+                      type: string
+                    name:
+                      description: name of the component.
+                      maxLength: 30
+                      pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    port:
+                      description: port is the container port the Service exposes.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    replicas:
+                      default: 1
+                      description: replicas is the default number of pods. Defaults
+                        to 1.
+                      format: int32
+                      maximum: 10
+                      minimum: 1
+                      type: integer
+                  required:
+                  - image
+                  - name
+                  - port
+                  type: object
+                maxItems: 4
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              description:
+                description: description says in a sentence or two what the template
+                  is for.
+                maxLength: 500
+                type: string
+              entry:
+                description: entry is the component that receives public traffic.
+                  Defaults to the first.
+                type: string
+              icon:
+                description: icon is the name of a catalog icon.
+                maxLength: 30
                 type: string
               maxLifetime:
                 description: maxLifetime is the longest total TTL an environment can
                   be extended to.
                 type: string
-              maxTTL:
-                description: maxTTL is the longest TTL allowed when an environment
-                  is created.
-                type: string
-              port:
-                description: port is the container port the Service exposes.
-                format: int32
-                maximum: 65535
-                minimum: 1
-                type: integer
-              quota:
-                description: quota caps what one environment may use.
-                properties:
-                  cpu:
-                    anyOf:
-                    - type: integer
-                    - type: string
-                    description: cpu is the total CPU for the namespace, for example
-                      "1".
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
-                  memory:
-                    anyOf:
-                    - type: integer
-                    - type: string
-                    description: memory is the total memory for the namespace, for
-                      example "1Gi".
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
-                  pods:
-                    description: pods is the largest number of pods in the namespace.
-                    format: int32
-                    maximum: 50
-                    minimum: 1
-                    type: integer
-                required:
-                - cpu
-                - memory
-                - pods
-                type: object
-              replicas:
-                default: 1
-                description: replicas is the number of pods. Defaults to 1.
+              maxReplicas:
+                default: 3
+                description: maxReplicas is the most pods one component may be raised
+                  to. Defaults to 3.
                 format: int32
                 maximum: 10
                 minimum: 1
                 type: integer
+              maxTTL:
+                description: maxTTL is the longest TTL allowed when an environment
+                  is created.
+                type: string
+              sizes:
+                description: sizes a user can choose from. The first is the default.
+                items:
+                  description: TemplateSize is one choice of how much an environment
+                    may use.
+                  properties:
+                    cpu:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: cpu is the total CPU for the namespace, for example
+                        "1".
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: memory is the total memory for the namespace, for
+                        example "1Gi".
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    name:
+                      description: name of the size, for example "small".
+                      maxLength: 20
+                      pattern: ^[a-z][a-z0-9-]*$
+                      type: string
+                    pods:
+                      description: pods is the largest number of pods in the namespace.
+                      format: int32
+                      maximum: 50
+                      minimum: 1
+                      type: integer
+                  required:
+                  - cpu
+                  - memory
+                  - name
+                  - pods
+                  type: object
+                maxItems: 5
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              tags:
+                description: tags help people find the template.
+                items:
+                  type: string
+                maxItems: 10
+                type: array
+                x-kubernetes-list-type: set
+              title:
+                description: title is the name people see in the catalog. Defaults
+                  to the object's name.
+                maxLength: 60
+                type: string
             required:
-            - image
+            - components
             - maxLifetime
             - maxTTL
-            - port
-            - quota
+            - sizes
             type: object
         required:
         - spec
@@ -362,6 +1197,93 @@ rules:
   - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runway-manager-role
+  namespace: runway-system
+rules:
+- apiGroups:
+  - iam.aws.m.upbound.io
+  resources:
+  - users
+  verbs:
+  - create
+  - delete
+  - patch
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: runway
+  name: runway-connections-admin-role
+rules:
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections
+  verbs:
+  - '*'
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: runway
+  name: runway-connections-editor-role
+rules:
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: runway
+  name: runway-connections-viewer-role
+rules:
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   labels:
@@ -412,6 +1334,40 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+  name: runway-environment-owner-view
+rules:
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - httproutes
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - addons.runway.pranjalbareth.github.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - s3.aws.m.upbound.io
+  - sqs.aws.m.upbound.io
+  - iam.aws.m.upbound.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
   name: runway-environment-user
 rules:
 - apiGroups:
@@ -430,6 +1386,8 @@ rules:
   - runway.pranjalbareth.github.io
   resources:
   - environmenttemplates
+  - environmentrecords
+  - connections
   verbs:
   - get
   - list
@@ -457,6 +1415,59 @@ rules:
   - environments/status
   verbs:
   - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: runway
+  name: runway-environmentrecord-admin-role
+rules:
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - environmentrecords
+  verbs:
+  - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: runway
+  name: runway-environmentrecord-editor-role
+rules:
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - environmentrecords
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: runway
+  name: runway-environmentrecord-viewer-role
+rules:
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - environmentrecords
+  verbs:
+  - get
+  - list
+  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -540,7 +1551,38 @@ rules:
   - limitranges
   - namespaces
   - resourcequotas
+  - secrets
   - services
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
+  - get
+- apiGroups:
+  - addons.runway.pranjalbareth.github.io
+  resources:
+  - buckets
+  - cloudaccesses
+  - postgreses
+  - queues
   verbs:
   - create
   - delete
@@ -562,12 +1604,60 @@ rules:
   - update
   - watch
 - apiGroups:
+  - aws.m.upbound.io
+  resources:
+  - clusterproviderconfigs
+  verbs:
+  - get
+- apiGroups:
+  - aws.m.upbound.io
+  resources:
+  - providerconfigusages
+  verbs:
+  - get
+  - list
+  - patch
+- apiGroups:
   - events.k8s.io
   resources:
   - events
   verbs:
   - create
   - patch
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - gateways
+  verbs:
+  - get
+- apiGroups:
+  - gateway.networking.k8s.io
+  resources:
+  - httproutes
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - iam.aws.m.upbound.io
+  resources:
+  - accesskeys
+  - policies
+  - users
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - iam.aws.m.upbound.io
+  resources:
+  - userpolicyattachments
+  verbs:
+  - get
 - apiGroups:
   - networking.k8s.io
   resources:
@@ -581,6 +1671,14 @@ rules:
   - update
   - watch
 - apiGroups:
+  - pkg.crossplane.io
+  resources:
+  - functions
+  - providers
+  verbs:
+  - get
+  - list
+- apiGroups:
   - rbac.authorization.k8s.io
   resourceNames:
   - edit
@@ -592,6 +1690,37 @@ rules:
   - rbac.authorization.k8s.io
   resources:
   - rolebindings
+  - roles
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - connections/status
+  - environments/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - environmentrecords
   verbs:
   - create
   - delete
@@ -621,15 +1750,23 @@ rules:
 - apiGroups:
   - runway.pranjalbareth.github.io
   resources:
-  - environments/status
+  - environmenttemplates
   verbs:
   - get
-  - patch
-  - update
+  - list
+  - watch
 - apiGroups:
-  - runway.pranjalbareth.github.io
+  - s3.aws.m.upbound.io
   resources:
-  - environmenttemplates
+  - buckets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - sqs.aws.m.upbound.io
+  resources:
+  - queues
   verbs:
   - get
   - list
@@ -687,6 +1824,23 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: runway-leader-election-role
+subjects:
+- kind: ServiceAccount
+  name: runway-controller-manager
+  namespace: runway-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: runway
+  name: runway-manager-rolebinding
+  namespace: runway-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runway-manager-role
 subjects:
 - kind: ServiceAccount
   name: runway-controller-manager
@@ -1074,6 +2228,26 @@ metadata:
     cert-manager.io/inject-ca-from: runway-system/runway-serving-cert
   name: runway-mutating-webhook-configuration
 webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: runway-webhook-service
+      namespace: runway-system
+      path: /mutate-runway-pranjalbareth-github-io-v1alpha1-connections
+  failurePolicy: Fail
+  name: mconnections-v1alpha1.kb.io
+  rules:
+  - apiGroups:
+    - runway.pranjalbareth.github.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - connections
+  sideEffects: None
 - admissionReviewVersions:
   - v1
   clientConfig:
