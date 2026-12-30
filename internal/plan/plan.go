@@ -34,13 +34,13 @@ import (
 
 // Component is one Deployment and one Service, fully decided.
 type Component struct {
-	Name     string
-	Image    string
-	Port     int32
-	Replicas int32
-	Command  []string
-	Args     []string
-	Env      []runwayv1alpha1.EnvVar
+	Name     string                  `json:"name"`
+	Image    string                  `json:"image"`
+	Port     int32                   `json:"port"`
+	Replicas int32                   `json:"replicas"`
+	Command  []string                `json:"command,omitempty"`
+	Args     []string                `json:"args,omitempty"`
+	Env      []runwayv1alpha1.EnvVar `json:"env,omitempty"`
 }
 
 // Plan is exactly what will be built for one Environment.

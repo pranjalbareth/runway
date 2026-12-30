@@ -143,3 +143,21 @@ func PrintRecord(w io.Writer, r *runwayv1alpha1.EnvironmentRecord) {
 		_, _ = fmt.Fprintf(w, "%d older entries were dropped to make room.\n", r.Spec.DroppedEntries)
 	}
 }
+
+// PrintConnections writes the table for `kubectl runway connections`.
+func PrintConnections(w io.Writer, c *runwayv1alpha1.Connections, now time.Time) error {
+	if len(c.Status.Connections) == 0 {
+		_, err := fmt.Fprintln(w, "Nothing has been checked yet. Is the Runway controller running?")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "CONNECTION\tSTATE\tCHECKED\tMESSAGE")
+	for _, s := range c.Status.Connections {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s ago\t%s\n", s.Name, s.State, activity.Short(now.Sub(s.LastChecked.Time)), s.Message)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, "\nNew buckets and queues are created on: %s\n", c.Spec.CloudBackend)
+	return err
+}

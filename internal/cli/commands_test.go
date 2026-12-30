@@ -240,6 +240,26 @@ func TestActivityAndArchive(t *testing.T) {
 	}
 }
 
+func TestConnections(t *testing.T) {
+	c := &runwayv1alpha1.Connections{ObjectMeta: metav1.ObjectMeta{Name: runwayv1alpha1.ConnectionsName}}
+	c.Spec.CloudBackend = runwayv1alpha1.CloudMockCloud
+	s := newSession(t, c)
+	s.run("connections", "Nothing has been checked yet")
+
+	c = &runwayv1alpha1.Connections{ObjectMeta: metav1.ObjectMeta{Name: runwayv1alpha1.ConnectionsName}}
+	c.Spec.CloudBackend = runwayv1alpha1.CloudMockCloud
+	c.Status.Connections = []runwayv1alpha1.ConnectionStatus{{
+		Name: runwayv1alpha1.ConnectionMockCloud, State: runwayv1alpha1.StateOffline,
+		Message: "MockCloud did not answer.", LastChecked: metav1.NewTime(now.Add(-20 * time.Second)),
+	}}
+	s = newSession(t, c)
+	s.run("connections", "mockcloud", "Offline", "20s ago", "MockCloud did not answer.", "created on: mockcloud")
+	s.run("connections --cloud none --dry-run", "Dry run, nothing changed")
+	s.run("connections", "created on: mockcloud")
+	s.run("connections --cloud aws", "New environments use aws", "costs money")
+	s.run("connections", "created on: aws")
+}
+
 func TestEmptyCluster(t *testing.T) {
 	s := newSession(t)
 	s.run("templates", "No templates.")
@@ -275,7 +295,7 @@ func TestMistakesAreExplained(t *testing.T) {
 		}
 	}
 	broken := &App{Out: &s.out, Connect: func(string) (client.Client, error) { return nil, errors.New("no cluster") }}
-	for _, command := range []string{"templates", "list", "set", "delete", "describe", "activity", "archive"} {
+	for _, command := range []string{"templates", "list", "set", "delete", "describe", "activity", "archive", "connections"} {
 		if err := broken.Run(t.Context(), []string{command, "x"}); err == nil {
 			t.Errorf("%s worked without a cluster", command)
 		}

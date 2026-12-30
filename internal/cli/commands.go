@@ -50,6 +50,8 @@ Usage:
   kubectl runway delete NAME              End it now
   kubectl runway activity [NAME] [-f]     What Runway did, for whom and why
   kubectl runway archive [RECORD] [--logs]  Environments that ended in the last 30 days
+  kubectl runway connections [--cloud mockcloud|aws|none]
+                                          What Runway depends on, and whether it works
 
 Options for create and set:
   --size NAME                    A size from the template
@@ -89,6 +91,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	commands := map[string]func(context.Context, *flag.FlagSet, []string) error{
 		"templates": a.templates, "create": a.create, "list": a.list, "describe": a.describe, "extend": a.extend,
 		"set": a.set, "delete": a.remove, "activity": a.activity, "archive": a.archive,
+		"connections": a.connections,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
@@ -495,6 +498,33 @@ func (a *App) archive(ctx context.Context, fs *flag.FlagSet, args []string) erro
 		if component, isLog := activity.ComponentOfLog(key); isLog {
 			_, _ = fmt.Fprintf(a.Out, "==> %s <==\n%s\n", component, secret.Data[key])
 		}
+	}
+	return nil
+}
+
+// connections shows what Runway depends on. With --cloud it chooses where the
+// buckets and queues of new environments are created. RBAC allows that only
+// to admins.
+func (a *App) connections(ctx context.Context, fs *flag.FlagSet, args []string) error {
+	cloud := fs.String("cloud", "", "where new buckets and queues are created")
+	if _, err := a.parse(fs, args, 0, 0, "connections [--cloud mockcloud|aws|none]"); err != nil {
+		return err
+	}
+	c := &runwayv1alpha1.Connections{}
+	if err := a.kube.Get(ctx, types.NamespacedName{Name: runwayv1alpha1.ConnectionsName}, c); err != nil {
+		return err
+	}
+	if *cloud == "" {
+		return PrintConnections(a.Out, c, a.Now())
+	}
+	patch := client.MergeFrom(c.DeepCopy())
+	c.Spec.CloudBackend = runwayv1alpha1.CloudBackend(*cloud)
+	if err := a.kube.Patch(ctx, c, patch); err != nil {
+		return err
+	}
+	a.say("New environments use %s for buckets and queues. Existing ones stay where they are.", *cloud)
+	if c.Spec.CloudBackend == runwayv1alpha1.CloudAWS {
+		a.say("AWS costs money.")
 	}
 	return nil
 }
