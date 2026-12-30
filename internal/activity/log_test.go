@@ -19,6 +19,7 @@ package activity
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +119,7 @@ func TestTheStoryOfOneEnvironment(t *testing.T) {
 	env.Spec.TTL.Duration = 12 * time.Hour
 	l.Edits(env, key)
 	expect(t, l, "Extended: dev:alice extended the lifetime from 8h to 12h; it now ends at 22:00 UTC",
-		"Edited: dev:alice changed web replicas from template default to 3")
+		"Edited: dev:alice changed web replicas from 2 to 3")
 
 	l.Objects([]Observed{web("b", true), bucket}) // same name, new UID
 	expect(t, l, `Repaired: Deployment "web" was missing, so Runway created it again`,
@@ -164,6 +165,16 @@ func TestDriftAndChangesAreToldApart(t *testing.T) {
 	o.Drift = []runwayv1alpha1.Change{{Field: SettingReplicas, From: "2", To: "3"}}
 	l.Objects([]Observed{o})
 	expect(t, l, `Changed: Updated Deployment "web": replicas from 2 to 3`)
+
+	o.Config[SettingEnv], o.Drift = "A (plain), B (plain)", nil
+	l.Objects([]Observed{o})
+	next := o
+	next.Config = maps.Clone(o.Config)
+	next.Config[SettingEnv] = "B (plain), C (from Secret bucket)"
+	l.Objects([]Observed{next})
+	if got := l.Record.Spec.Entries[len(l.Record.Spec.Entries)-1].Message; got != `Updated Deployment "web": `+SettingEnv+` (added C (from Secret bucket), removed A (plain))` {
+		t.Errorf("got %q", got)
+	}
 }
 
 func TestWhatTheCloudAddsLaterIsNotAChange(t *testing.T) {

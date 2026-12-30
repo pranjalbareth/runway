@@ -141,7 +141,7 @@ function PodRow({ component, image, pod, open, onLogs }: { component: string; im
       <td>{component}</td><td className="mono">{image}</td><td className="mono">{pod?.name ?? 'not started'}</td>
       <td>{pod && <Badge text={pod.ready ? 'Ready' : pod.phase} />}{pod?.problem && <div className="wrong">{pod.problem}</div>}</td>
       <td>{pod?.restarts}</td>
-      <td>{pod && <button type="button" className="quiet" aria-expanded={open} aria-label={`Logs of ${pod.name}`} onClick={() => { onLogs(open ? undefined : pod.name); }}>{open ? 'Hide' : 'Show'}</button>}</td>
+      <td>{pod && <button type="button" className="quiet" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} logs of ${pod.name}`} onClick={() => { onLogs(open ? undefined : pod.name); }}>{open ? 'Hide' : 'Show'}</button>}</td>
     </tr>
   );
 }

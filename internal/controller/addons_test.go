@@ -70,7 +70,7 @@ func optionalAPIs() []*apiextensionsv1.CustomResourceDefinition {
 		standIn(queueKind, "queues", ns), standIn(cloudAccessKind, "cloudaccesses", ns),
 		standIn(s3BucketKind, "buckets", ns), standIn(sqsQueueKind, "queues", ns), standIn(iamUserKind, "users", ns),
 		standIn(iamPolicyKind, "policies", ns), standIn(iamAccessKeyKind, "accesskeys", ns),
-		standIn(providerConfigKind, "clusterproviderconfigs", cluster),
+		standIn(providerConfigKind, "clusterproviderconfigs", cluster), standIn(usageKind, "providerconfigusages", ns),
 		standIn(providerKind, "providers", cluster), standIn(functionKind, "functions", cluster),
 	}
 }

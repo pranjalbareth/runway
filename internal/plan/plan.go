@@ -41,6 +41,11 @@ type Component struct {
 	Command  []string                `json:"command,omitempty"`
 	Args     []string                `json:"args,omitempty"`
 	Env      []runwayv1alpha1.EnvVar `json:"env,omitempty"`
+	// MustListen says that the component is not ready before it answers on its
+	// port. Only the component that may get public traffic is held to that; a
+	// worker often has nothing listening. It follows the template and not
+	// spec.publicURL, so switching the URL on or off restarts nothing.
+	MustListen bool `json:"-"`
 }
 
 // Plan is exactly what will be built for one Environment.
@@ -135,8 +140,9 @@ func Resolve(env *runwayv1alpha1.Environment, tmpl *runwayv1alpha1.EnvironmentTe
 	errs = append(errs, componentErrs...)
 	p.Components = components
 
-	for _, c := range p.Components {
+	for i, c := range p.Components {
 		p.Pods += c.Replicas
+		p.Components[i].MustListen = tmpl.Spec.AllowPublicURL && c.Name == p.Entry
 	}
 	for _, a := range p.Addons {
 		p.Pods += addonPods[a]

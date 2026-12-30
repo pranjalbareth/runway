@@ -190,7 +190,7 @@ var _ = Describe("Activity log", func() {
 		rec := recordOf(env)
 		got := rec.Spec.Entries[len(allCreated()):]
 		Expect(got[0].Actor).To(Equal("bob"))
-		Expect(got[0].Message).To(Equal("bob changed web replicas from template default to 3, web variables (set TOKEN)"))
+		Expect(got[0].Message).To(Equal("bob changed web replicas from 1 to 3, web variables (set TOKEN)"))
 		Expect(got[1].Actor).To(Equal("runway"))
 		Expect(got[1].Message).To(ContainSubstring(`Updated Deployment "web": replicas from 1 to 3`))
 		Expect(got[1].Message).To(ContainSubstring("TOKEN (plain)"))

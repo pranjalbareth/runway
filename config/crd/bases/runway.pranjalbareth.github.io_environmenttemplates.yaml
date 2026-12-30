@@ -78,7 +78,10 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               allowPublicURL:
-                description: allowPublicURL lets an environment ask for a public address.
+                description: |-
+                  allowPublicURL lets an environment ask for a public address.
+                  If it is on, the entry component counts as ready only once it accepts
+                  connections on its port.
                 type: boolean
               components:
                 description: components are the parts of the application.

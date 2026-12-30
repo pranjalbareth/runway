@@ -80,6 +80,10 @@ func (c call) connections() (*runwayv1alpha1.Connections, error) {
 func manifest(obj client.Object, kind string) string {
 	clean := obj.DeepCopyObject().(client.Object)
 	clean.SetManagedFields(nil)
+	// kubectl apply keeps a second copy of the whole object in here.
+	notes := clean.GetAnnotations()
+	delete(notes, "kubectl.kubernetes.io/last-applied-configuration")
+	clean.SetAnnotations(notes)
 	clean.GetObjectKind().SetGroupVersionKind(runwayv1alpha1.SchemeGroupVersion.WithKind(kind))
 	out, err := yaml.Marshal(clean)
 	if err != nil {

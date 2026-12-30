@@ -183,6 +183,8 @@ type EnvironmentTemplateSpec struct {
 	MaxReplicas int32 `json:"maxReplicas,omitempty"`
 
 	// allowPublicURL lets an environment ask for a public address.
+	// If it is on, the entry component counts as ready only once it accepts
+	// connections on its port.
 	// +optional
 	AllowPublicURL bool `json:"allowPublicURL,omitempty"`
 

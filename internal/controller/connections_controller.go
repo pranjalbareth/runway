@@ -389,6 +389,10 @@ func (r *ConnectionsReconciler) checkCloud(ctx context.Context, s *runwayv1alpha
 		return nil
 	}
 
+	if err := releaseUsages(ctx, r.Client, r.live(), r.SystemNamespace); err != nil {
+		return err
+	}
+
 	now := r.Clock.Now()
 	err = r.live().Get(ctx, client.ObjectKeyFromObject(probe), probe)
 	if client.IgnoreNotFound(err) != nil {
@@ -408,7 +412,11 @@ func (r *ConnectionsReconciler) checkCloud(ctx context.Context, s *runwayv1alpha
 	case status != stateTrue || probe.GetDeletionTimestamp() != nil:
 		// No answer yet, or the last one was used and the probe is on its way
 		// out. Crossplane needs the cloud for that too.
-		if now.Sub(asked) > answerWithin {
+		since := asked
+		if gone := probe.GetDeletionTimestamp(); gone != nil {
+			since = gone.Time
+		}
+		if now.Sub(since) > answerWithin {
 			offline(s, name+" did not answer")
 		}
 		return nil

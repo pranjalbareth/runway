@@ -76,7 +76,7 @@ test('a person provisions, watches, extends, customizes and deletes', async ({ p
     await expect(page.getByRole('link', { name: `http://${name}.runway.localhost` })).toBeVisible();
     await log.getByText('Created Deployment "web"').click();
     await expect(log.getByText('Configuration').filter({ visible: true })).toBeVisible();
-    await page.getByRole('button', { name: /^Logs of web-/ }).first().click();
+    await page.getByRole('button', { name: /^Show logs of web-/ }).first().click();
     await expect(page.getByText('Live', { exact: true })).toHaveCount(2);
     await healthy(page);
     await page.screenshot({ path: `test-results/environment-${info.project.name}.png`, fullPage: true });
@@ -145,7 +145,8 @@ test('an admin switches the cloud off, and templates that need it say so', async
 
 test('works with the keyboard alone, and lets only admins choose the cloud', async ({ page }) => {
   await page.goto('/');
-  await page.keyboard.type('pw-keys'); // the name has the focus
+  await expect(page.getByLabel('Your name')).toBeFocused();
+  await page.keyboard.type('pw-keys');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'What do you want to run?' })).toBeFocused();
   await page.keyboard.press('Tab');

@@ -209,6 +209,25 @@ var _ = Describe("Connections", Ordered, func() {
 		Expect(said).To(ContainElement("MockCloud is connected: MockCloud answered"))
 		Expect(said[len(said)-1]).To(HavePrefix("MockCloud went offline: MockCloud does not answer at"))
 
+		By("finishing the provider's cleanup, but only for resources that are gone")
+		usage := func(owner string, uid types.UID) *unstructured.Unstructured {
+			u := newUnstructured(usageKind, DefaultSystemNamespace, owner)
+			u.SetFinalizers([]string{usageFinalizer})
+			yes := true
+			u.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: iamUserKind.GroupVersion().String(), Kind: iamUserKind.Kind, Name: owner, UID: uid, Controller: &yes}})
+			Expect(k8sClient.Create(ctx, u)).To(Succeed())
+			return u
+		}
+		kept := newUnstructured(iamUserKind, DefaultSystemNamespace, "kept")
+		Expect(k8sClient.Create(ctx, kept)).To(Succeed())
+		needed, orphan, unasked := usage("kept", kept.GetUID()), usage("gone", "1"), usage("gone-too", "2")
+		Expect(k8sClient.Delete(ctx, needed)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, orphan)).To(Succeed())
+		look()
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(orphan), orphan))).To(BeTrue())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(needed), needed)).To(Succeed(), "its resource still exists")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(unasked), unasked)).To(Succeed(), "nobody is deleting it")
+
 		By("letting go of the config when it is removed")
 		Expect(k8sClient.Delete(ctx, mock)).To(Succeed())
 		Expect(state(look(), runwayv1alpha1.ConnectionMockCloud).State).To(Equal(runwayv1alpha1.StateNotSetUp))

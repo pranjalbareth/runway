@@ -98,7 +98,8 @@ func (l *Log) Edits(env *runwayv1alpha1.Environment, f Fingerprinter) {
 		l.add(e)
 	}
 
-	changes := specChanges(old, now)
+	changes := l.nameDefaults(specChanges(old, now))
+	rec.Size = now.Size
 	if len(changes) == 0 {
 		return
 	}
@@ -107,6 +108,24 @@ func (l *Log) Edits(env *runwayv1alpha1.Environment, f Fingerprinter) {
 		Reason: "The user changed the request", Changes: changes,
 		Message: actor + " changed " + sentence(changes),
 	})
+}
+
+// nameDefaults replaces "template default" on the old side by the value that
+// was really in use. The record still describes the objects as they were before
+// this edit. Asking for exactly what was there already is not a change.
+func (l *Log) nameDefaults(changes []runwayv1alpha1.Change) []runwayv1alpha1.Change {
+	was := map[string]string{"size": l.Record.Spec.Size}
+	for _, o := range l.Record.Spec.Objects {
+		if o.Kind == "Deployment" {
+			was[o.Name+" image"], was[o.Name+" replicas"] = o.Config[SettingImage], o.Config[SettingReplicas]
+		}
+	}
+	for i, c := range changes {
+		if c.From == defaultValue && was[c.Field] != "" {
+			changes[i].From = was[c.Field]
+		}
+	}
+	return slices.DeleteFunc(changes, func(c runwayv1alpha1.Change) bool { return c.From == c.To })
 }
 
 const (

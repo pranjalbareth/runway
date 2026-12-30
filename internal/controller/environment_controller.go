@@ -380,6 +380,11 @@ func (r *EnvironmentReconciler) finalize(ctx context.Context, env *runwayv1alpha
 				return ctrl.Result{}, err
 			}
 		}
+		if r.Have.Cloud && present && !ns.DeletionTimestamp.IsZero() {
+			if err := releaseUsages(ctx, r.Client, r.live(), ns.Name); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		original := env.DeepCopy()
 		env.Status.Phase = runwayv1alpha1.PhaseDeleting
 		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonDeleting, message)

@@ -131,7 +131,7 @@ function EntryDetail({ e }: { e: Line }) {
           <tbody>{e.changes.map((c) => <tr key={c.field}><td>{c.field}</td><td className="mono">{c.from ?? '–'}</td><td className="mono">{c.to ?? '–'}</td></tr>)}</tbody>
         </table>
       ) : null}
-      {e.config && Object.keys(e.config).length > 0 && <><h4>Configuration</h4><Facts of={e.config} /></>}
+      {e.config && Object.keys(e.config).length > 0 && <><p className="subhead">Configuration</p><Facts of={e.config} /></>}
     </div>
   );
 }

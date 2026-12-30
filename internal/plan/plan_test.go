@@ -77,6 +77,9 @@ func TestResolve(t *testing.T) {
 			if p.Components[1].Replicas != 1 || p.Components[1].Args[0] != "serve" {
 				t.Errorf("api = %+v", p.Components[1])
 			}
+			if !p.Components[0].MustListen || p.Components[1].MustListen {
+				t.Error("only the entry of a template with public URLs must listen")
+			}
 		}},
 		{name: "overrides replace image, replicas and env", spec: spec{
 			Size: largeSize, PublicURL: true, Addons: []runwayv1alpha1.AddonName{"queue"},

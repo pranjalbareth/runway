@@ -329,7 +329,7 @@ func (a *App) show(ctx context.Context, name string) error {
 		return err
 	}
 	line := func(label, format string, args ...any) {
-		_, _ = fmt.Fprintf(a.Out, "%-12s"+format+"\n", append([]any{label}, args...)...)
+		_, _ = fmt.Fprintf(a.Out, "%-11s "+format+"\n", append([]any{label}, args...)...)
 	}
 	line("Name:", "%s", env.Name)
 	line("Owner:", "%s", env.Spec.Owner)

@@ -145,6 +145,11 @@ a rollout. With one replica that is true for a program that crashes at once.
 This was seen on the cluster: the log said "Ready" and the page was down. So
 Runway also counts available pods, and a pod counts after five seconds.
 
+If the template allows a public URL, its entry component must also accept
+connections on its port. On the real cluster a page answered 503 for ten
+seconds after "Everything is up", because the program was still starting. Other
+components are not asked: a worker often has nothing that listens.
+
 **What Crossplane calls ready is checked again.**
 Crossplane leaves a resource "ready" while the cloud does not answer. Runway
 treats a cloud resource with an error as not ready.
@@ -218,3 +223,17 @@ generation after an outage, and MockCloud stayed "offline" for ever.
 
 **Rejected.** The annotation `crossplane.io/reconcile-requested-at`. Provider
 v2.11.0 has the status field for it, but did not fill it in when I tried.
+
+## Finishing the AWS provider's cleanup
+
+**What.** The controller removes the finalizer of a `ProviderConfigUsage` when
+that object is already being deleted and the cloud resource it belongs to no
+longer exists.
+
+**Why.** Provider v2.11.0 sometimes forgets this step. On the real cluster an
+expired environment stayed in "Deleting" because of one such object, although
+its bucket was gone. The rule "never drop the finalizer to get unstuck" is
+about resources that may still cost money. Here the provider has already
+confirmed that the resource is gone.
+
+**Rejected.** Doing it after a fixed waiting time: that proves nothing.

@@ -18,6 +18,7 @@ package activity
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -132,9 +133,32 @@ func sentence(changes []runwayv1alpha1.Change) string {
 			parts = append(parts, fmt.Sprintf("%s to %s", c.Field, c.To))
 		case c.To == "":
 			parts = append(parts, fmt.Sprintf("%s from %s to nothing", c.Field, c.From))
+		case c.Field == SettingEnv:
+			parts = append(parts, c.Field+" ("+listChange(c.From, c.To)+")")
 		default:
 			parts = append(parts, fmt.Sprintf("%s from %s to %s", c.Field, c.From, c.To))
 		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// listChange says only what is new in a long list and what left it. The entry's
+// changes still hold both lists in full.
+func listChange(from, to string) string {
+	before, after := strings.Split(from, ", "), strings.Split(to, ", ")
+	var parts []string
+	for _, item := range after {
+		if !slices.Contains(before, item) {
+			parts = append(parts, "added "+item)
+		}
+	}
+	for _, item := range before {
+		if !slices.Contains(after, item) {
+			parts = append(parts, "removed "+item)
+		}
+	}
+	if len(parts) == 0 {
+		return "in another order"
 	}
 	return strings.Join(parts, ", ")
 }

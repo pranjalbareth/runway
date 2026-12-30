@@ -189,6 +189,14 @@ func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, com
 	}
 	c.Ports[0].ContainerPort = comp.Port
 	c.Ports[0].Protocol = corev1.ProtocolTCP
+	c.ReadinessProbe = nil
+	if comp.MustListen {
+		// Every field is set, defaults too, or each reconcile would see a change.
+		c.ReadinessProbe = &corev1.Probe{
+			ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(comp.Port)}},
+			PeriodSeconds: 5, TimeoutSeconds: 1, SuccessThreshold: 1, FailureThreshold: 3,
+		}
+	}
 }
 
 // containerEnv puts the add-ons' variables first: a template may refer to them

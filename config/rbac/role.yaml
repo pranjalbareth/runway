@@ -69,6 +69,14 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - aws.m.upbound.io
+  resources:
+  - providerconfigusages
+  verbs:
+  - get
+  - list
+  - patch
+- apiGroups:
   - events.k8s.io
   resources:
   - events
@@ -103,6 +111,12 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - iam.aws.m.upbound.io
+  resources:
+  - userpolicyattachments
+  verbs:
+  - get
 - apiGroups:
   - networking.k8s.io
   resources:

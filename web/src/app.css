@@ -116,7 +116,7 @@ button.tag[aria-pressed=true] { color: #10130a; background: var(--lime); border-
 .box.outside { border-style: dashed; } .box.addon { border-color: var(--lime); }
 .diagram figcaption { flex-basis: 100%; color: var(--muted); font-size: 0.88rem; }
 @media (max-width: 640px) {
-  .diagram { flex-direction: column; align-items: stretch; gap: 1.6rem; }
+  .diagram { flex-flow: column nowrap; align-items: stretch; gap: 1.6rem; }
   .diagram ul + ul::before { left: 1.4rem; top: -1.35rem; width: 0; height: 1.1rem; border-top: 0; border-left: 2px dashed var(--lime); }
   .box { max-width: none; }
 }
@@ -127,7 +127,7 @@ button.tag[aria-pressed=true] { color: #10130a; background: var(--lime); border-
 
 /* --- the log --- */
 .log { border-left: 2px solid var(--line); }
-.log > li { position: relative; padding-left: 1.1rem; }
+.log > li { position: relative; padding-left: 1.1rem; overflow-wrap: anywhere; }
 .log > li::before { content: ""; position: absolute; left: -5px; top: 1rem; width: 8px; height: 8px; border-radius: 50%; background: #5b6350; }
 .log > li:first-child::before { background: var(--lime); }
 .log summary { display: grid; grid-template-columns: auto 5.9rem minmax(0, 1fr); gap: 0.2rem 0.8rem; align-items: baseline; padding: 0.42rem 0; cursor: pointer; list-style: none; }
@@ -138,6 +138,7 @@ button.tag[aria-pressed=true] { color: #10130a; background: var(--lime); border-
 .sentence { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .log summary { grid-template-columns: auto minmax(0, 1fr); } .log .sentence { grid-column: 1 / -1; } }
 .entry-detail { display: grid; gap: 0.8rem; padding: 0.7rem 0.9rem 1rem; margin-bottom: 0.6rem; background: var(--raised); border-radius: 7px; }
+.subhead { font-weight: 600; }
 .tall { max-height: 36rem; overflow-y: auto; padding-right: 0.5rem; }
 @media (prefers-reduced-motion: no-preference) {
   .log.live > li { animation: arrive 0.5s ease-out; }
