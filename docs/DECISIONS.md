@@ -139,6 +139,54 @@ would hide the repair.
 A small ClusterRole is aggregated into the built-in `view`. Changes go through
 the Environment, where they are checked and recorded.
 
+**Every new object is only "ready" when all its pods are.**
+Kubernetes calls a Deployment available when at most one pod is missing during
+a rollout. With one replica that is true for a program that crashes at once.
+This was seen on the cluster: the log said "Ready" and the page was down. So
+Runway also counts available pods, and a pod counts after five seconds.
+
+**What Crossplane calls ready is checked again.**
+Crossplane leaves a resource "ready" while the cloud does not answer. Runway
+treats a cloud resource with an error as not ready.
+
+## Portal
+
+**The API sends Kubernetes objects as they are.**
+The page then shows the names people also see in `kubectl`, and there is no
+second model to keep in step. Rejected: view types for everything. The few that
+exist (pods, quota, events) cut large objects down.
+
+**The stream says what changed, not what it looks like.**
+Only log entries are sent whole, because they must appear one by one. Rejected:
+sending every object, which needs merge rules in the browser.
+
+**A dry run that finds a mistake is a success.**
+The question was "would you accept this?", and it was answered. With an error
+status every keystroke in the form would put an error in the browser's console.
+
+**No router, state or component library.**
+The page has nine addresses and no state of its own. `react` and `react-dom` are
+the only packages in the build.
+
+**The browser tests need a real cluster.**
+They cover what unit tests cannot: that entries arrive while something is really
+being built. They use the installed Chrome, so nothing is downloaded.
+
+**On a local cluster, whoever signs in as `admin` may switch the cloud.**
+The demo sign-in has no password, so this name gets that one right and no other.
+
+## Catalog
+
+**The examples carry their programs inside the template.**
+A few kilobytes of Python or nginx configuration as arguments to a public
+image. Rejected: six images of our own, which would need a registry or a build
+on every machine.
+
+**The examples sign their AWS calls by hand.**
+Installing boto3 at start takes long and needs the internet. The 40 lines in
+`hack/catalog/cloud.py` also show that only the injected variables are used. A
+real program should use an SDK.
+
 ## Local cluster
 
 **The provider family's own program is off on a laptop.**
