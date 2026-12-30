@@ -443,15 +443,16 @@ func (r *EnvironmentReconciler) findCloudResources(ctx context.Context, f *findi
 			f.objects = append(f.objects, activity.Observed{
 				ObjectReference: ref, UID: string(u.GetUID()) + "@" + made,
 				Backend: backend, Via: runwayv1alpha1.ViaCrossplane, Config: cloudSettings(u, addon), Created: created,
-				Starts: true, Ready: status == stateTrue && u.GetDeletionTimestamp() == nil,
+				Starts: true, Ready: status == stateTrue && problem == "" && u.GetDeletionTimestamp() == nil,
 			})
 		}
 	}
 	// The add-on's own object carries the problem in the log, so it is there
-	// even when nothing could be created at all.
+	// even when nothing could be created at all. Crossplane keeps calling a
+	// resource ready while the cloud does not answer; Runway does not.
 	for a, problem := range problems {
-		if seen := f.object(addonObjects[a].gvk.Kind, addonObjects[a].name); seen != nil && !seen.Ready {
-			seen.Problem = problem
+		if seen := f.object(addonObjects[a].gvk.Kind, addonObjects[a].name); seen != nil {
+			seen.Ready, seen.Problem = false, problem
 		}
 	}
 	return problems, nil
@@ -495,6 +496,11 @@ func cloudSettings(u *unstructured.Unstructured, addon runwayv1alpha1.AddonName)
 func problemWith(u *unstructured.Unstructured, backend runwayv1alpha1.Backend) string {
 	for _, kind := range []string{"Synced", "LastAsyncOperation"} {
 		if status, _, message, _ := condition(u, kind); status == "False" {
+			// One resource waits for another that is being made. Crossplane
+			// tries again by itself, and what is really wrong shows on the other.
+			if strings.HasPrefix(message, "cannot resolve references") {
+				continue
+			}
 			return cloudProblem(activity.CloudName(backend), message)
 		}
 	}

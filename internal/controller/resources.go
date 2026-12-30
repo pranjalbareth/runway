@@ -100,12 +100,18 @@ func mutateLimitRange(lr *corev1.LimitRange, size runwayv1alpha1.TemplateSize) {
 	}}
 }
 
+const mebibyte = 1 << 20
+
 // perPod is the equal share of the size that each pod gets.
 func perPod(size runwayv1alpha1.TemplateSize) corev1.ResourceList {
 	pods := int64(size.Pods)
+	memory := size.Memory.Value() / pods
+	if memory > mebibyte { // whole MiB, so that people can read it
+		memory -= memory % mebibyte
+	}
 	return corev1.ResourceList{
 		corev1.ResourceCPU:    *resource.NewMilliQuantity(size.CPU.MilliValue()/pods, resource.DecimalSI),
-		corev1.ResourceMemory: *resource.NewQuantity(size.Memory.Value()/pods, resource.BinarySI),
+		corev1.ResourceMemory: *resource.NewQuantity(memory, resource.BinarySI),
 	}
 }
 
@@ -156,6 +162,8 @@ func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, com
 		Type:          appsv1.RollingUpdateDeploymentStrategyType,
 		RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: &one, MaxSurge: &zero},
 	}
+	// A program that crashes at once still runs for a moment. Do not call that up.
+	d.Spec.MinReadySeconds = 5
 	d.Spec.Template.Labels = withLabels(labelsFor(env), labels)
 	delete(d.Spec.Template.Annotations, AnnotationCredentials)
 	if addons.credentials != "" {

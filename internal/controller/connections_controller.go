@@ -402,12 +402,13 @@ func (r *ConnectionsReconciler) checkCloud(ctx context.Context, s *runwayv1alpha
 	asked, _ := time.Parse(time.RFC3339, nested(probe, "spec", "forProvider", "tags", askedTag))
 	status, _, message, answered := condition(probe, "Synced")
 	if answered != probe.GetGeneration() {
-		if now.Sub(asked) > answerWithin {
-			offline(s, name+" did not answer")
+		if now.Sub(asked) <= answerWithin {
+			return nil
 		}
-		return nil
-	}
-	if status == stateTrue {
+		// Ask again. An answer can get lost, and without a new question the
+		// provider has no reason to say anything.
+		offline(s, name+" did not answer")
+	} else if status == stateTrue {
 		details := map[string]string{activity.SettingRegion: config.GetAnnotations()[runwayv1alpha1.AnnotationRegion]}
 		if account := accountOf(nested(probe, "status", "atProvider", "arn")); account != "" {
 			details["account"] = account

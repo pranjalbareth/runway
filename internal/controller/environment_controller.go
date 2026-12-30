@@ -668,10 +668,12 @@ func setReady(env *runwayv1alpha1.Environment, status metav1.ConditionStatus, re
 }
 
 // deploymentReady reports whether the Deployment runs the version we asked
-// for. "Available" alone can describe the previous version, so the status must
-// also be about the current generation with every pod updated.
+// for, with every pod up. The "Available" condition alone is not enough. It
+// can describe the previous version. And because a rollout may take one pod
+// down, it is true for a single replica that never started.
 func deploymentReady(d *appsv1.Deployment) bool {
-	if d.Status.ObservedGeneration < d.Generation || d.Status.UpdatedReplicas < *d.Spec.Replicas {
+	if d.Status.ObservedGeneration < d.Generation ||
+		d.Status.UpdatedReplicas < *d.Spec.Replicas || d.Status.AvailableReplicas < *d.Spec.Replicas {
 		return false
 	}
 	for _, c := range d.Status.Conditions {

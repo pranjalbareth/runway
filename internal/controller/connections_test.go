@@ -182,6 +182,8 @@ var _ = Describe("Connections", Ordered, func() {
 		Expect(s.State).To(Equal(runwayv1alpha1.StateOffline))
 		Expect(s.Message).To(Equal("MockCloud did not answer"))
 		Expect(s.LastWorked.Time).To(BeTemporally("==", t0), "it still says when it last worked")
+		asked := nested(probe("mockcloud"), "spec", "forProvider", "tags", askedTag)
+		Expect(asked).To(Equal(clk.Now().UTC().Format(time.RFC3339)), "a lost answer must not leave it waiting forever")
 
 		By("naming refused credentials")
 		answer("mockcloud", "False", "api error InvalidClientTokenId: The security token included in the request is invalid")

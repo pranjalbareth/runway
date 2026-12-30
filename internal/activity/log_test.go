@@ -31,6 +31,7 @@ import (
 const (
 	alice   = "dev:alice"
 	webName = "web"
+	region  = "us-east-1"
 )
 
 var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -163,6 +164,28 @@ func TestDriftAndChangesAreToldApart(t *testing.T) {
 	o.Drift = []runwayv1alpha1.Change{{Field: SettingReplicas, From: "2", To: "3"}}
 	l.Objects([]Observed{o})
 	expect(t, l, `Changed: Updated Deployment "web": replicas from 2 to 3`)
+}
+
+func TestWhatTheCloudAddsLaterIsNotAChange(t *testing.T) {
+	l := Start(environment(), t0)
+	l.New = nil
+	queue := Observed{
+		ObjectReference: runwayv1alpha1.ObjectReference{Kind: "SQS queue", Name: "rw-1"}, UID: "q", Created: t0,
+		Backend: runwayv1alpha1.BackendMockCloud, Via: runwayv1alpha1.ViaCrossplane, Starts: true,
+		Config: map[string]string{SettingRegion: region},
+	}
+	l.Objects([]Observed{queue})
+	l.New = nil
+	queue.Config, queue.Ready = map[string]string{SettingRegion: region, "arn": "arn:1"}, true
+	l.Objects([]Observed{queue})
+	if got := l.New[0].Config["arn"]; got != "arn:1" {
+		t.Errorf("the Ready entry has arn %q", got)
+	}
+	expect(t, l, `Ready: SQS queue "rw-1" on MockCloud is up after less than a second`)
+
+	queue.Config = map[string]string{SettingRegion: region, "arn": "arn:2"}
+	l.Objects([]Observed{queue})
+	expect(t, l, `Changed: Updated SQS queue "rw-1" on MockCloud: arn from arn:1 to arn:2`)
 }
 
 func TestAProblemIsWrittenOnce(t *testing.T) {

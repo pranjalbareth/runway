@@ -200,7 +200,11 @@ func (l *Log) recreated(i int, o Observed) {
 
 func (l *Log) compared(i int, o Observed) {
 	r := &l.Record.Spec.Objects[i]
-	if changes := Diff(r.Config, o.Config); len(changes) > 0 {
+	changes := Diff(r.Config, o.Config)
+	if r.PendingSince != nil && learned(changes) {
+		r.Config, changes = o.Config, nil
+	}
+	if len(changes) > 0 {
 		r.Config = o.Config
 		l.add(runwayv1alpha1.LogEntry{
 			Actor: runwayv1alpha1.ActorRunway, Action: runwayv1alpha1.ActionChanged, Object: o.ObjectReference,
@@ -220,6 +224,13 @@ func (l *Log) compared(i int, o Observed) {
 	l.readiness(i, o)
 }
 
+// learned reports whether the only news is something that was not known
+// before, like the ARN a cloud gives to a new queue. While the object is still
+// starting that is not a change. The Ready entry shows it.
+func learned(changes []runwayv1alpha1.Change) bool {
+	return !slices.ContainsFunc(changes, func(c runwayv1alpha1.Change) bool { return c.From != "" })
+}
+
 // readiness writes Ready when something came up, and Failed when a new
 // problem appeared. The same problem is written once, however often it is seen.
 func (l *Log) readiness(i int, o Observed) {
@@ -230,7 +241,7 @@ func (l *Log) readiness(i int, o Observed) {
 		l.add(runwayv1alpha1.LogEntry{
 			Actor: runwayv1alpha1.ActorRunway, Action: runwayv1alpha1.ActionFailed, Object: o.ObjectReference,
 			Backend: o.Backend, Via: o.Via, Result: failed, Reason: o.Problem,
-			Message: failure(o, what),
+			Message: failure(o, what, r.PendingSince != nil),
 		})
 	}
 	// A crashing program looks fine for a moment each time it is restarted.
@@ -254,14 +265,23 @@ func (l *Log) readiness(i int, o Observed) {
 	r.PendingSince = nil
 	l.add(l.timed(runwayv1alpha1.LogEntry{
 		Actor: runwayv1alpha1.ActorRunway, Action: runwayv1alpha1.ActionReady, Object: o.ObjectReference,
-		Backend: o.Backend, Via: o.Via, Reason: "It started and answered",
+		Backend: o.Backend, Via: o.Via, Config: whenFromCloud(o), Reason: "It started",
 		Message: fmt.Sprintf("%s is up after %s", capitalize(what), Words(l.now.Sub(started.Time))),
 	}, started))
 }
 
+// whenFromCloud repeats the settings of a cloud resource once it is up, because
+// its ARN and URL were not known when it was created.
+func whenFromCloud(o Observed) map[string]string {
+	if o.Via == runwayv1alpha1.ViaCrossplane {
+		return o.Config
+	}
+	return nil
+}
+
 // failure is the sentence for something that does not work.
-func failure(o Observed, what string) string {
-	if addon := o.Config[SettingAddon]; addon != "" && !o.Ready {
+func failure(o Observed, what string, starting bool) string {
+	if addon := o.Config[SettingAddon]; addon != "" && starting {
 		return fmt.Sprintf("Could not create %s: %s", addon, o.Problem)
 	}
 	return fmt.Sprintf("There is a problem with %s: %s", what, o.Problem)

@@ -366,6 +366,23 @@ var _ = Describe("Environment reconciler", func() {
 			Expect(getEnv(envName).Status.Phase).To(Equal(runwayv1alpha1.PhaseReady))
 		})
 
+		It("does not believe Kubernetes that a program which never started is available", func() {
+			env := newEnvironment(envName, tmplName, time.Hour)
+			Expect(k8sClient.Create(ctx, env)).To(Succeed())
+			h := newHarness(env.CreationTimestamp.Time)
+			h.provision(envName)
+			markDeploymentAvailable(env.NamespaceName(), webComponent)
+
+			// Seen on a real cluster: one replica, crashing, and one may be
+			// down during a rollout. So zero is "minimum availability".
+			d := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: env.NamespaceName(), Name: webComponent}, d)).To(Succeed())
+			d.Status.AvailableReplicas, d.Status.ReadyReplicas = 0, 0
+			Expect(k8sClient.Status().Update(ctx, d)).To(Succeed())
+			h.reconcile(envName)
+			Expect(getEnv(envName).Status.Phase).To(Equal(runwayv1alpha1.PhaseProvisioning))
+		})
+
 		It("removes a component that the template no longer has", func() {
 			tmpl := twoTier()
 			Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
