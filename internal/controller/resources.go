@@ -134,7 +134,7 @@ func componentLabels(env *runwayv1alpha1.Environment, component string) map[stri
 	}
 }
 
-func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, comp plan.Component) {
+func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, comp plan.Component, share corev1.ResourceList) {
 	labels := componentLabels(env, comp.Name)
 	d.Labels = withLabels(d.Labels, labels)
 	d.Spec.Replicas = &comp.Replicas
@@ -160,6 +160,9 @@ func mutateDeployment(d *appsv1.Deployment, env *runwayv1alpha1.Environment, com
 	c.Command = comp.Command
 	c.Args = comp.Args
 	c.Env = containerEnv(comp)
+	// The LimitRange would give the same amount, but only to new pods.
+	// Writing it here makes a change of size reach the running ones.
+	c.Resources = corev1.ResourceRequirements{Requests: share, Limits: share}
 	if len(c.Ports) == 0 {
 		c.Ports = []corev1.ContainerPort{{}}
 	}

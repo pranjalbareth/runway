@@ -80,6 +80,9 @@ func newEnvironment(name, template string, ttl time.Duration) *runwayv1alpha1.En
 	}
 }
 
+// forged is a name a client claims to be without being it.
+const forged = "someone-else"
+
 var _ = Describe("Environment admission", func() {
 	var (
 		tmplName string
@@ -114,10 +117,60 @@ var _ = Describe("Environment admission", func() {
 		})
 	})
 
+	Context("who did it", func() {
+		stamp := func(env *runwayv1alpha1.Environment) string {
+			return env.Annotations[runwayv1alpha1.AnnotationChangedBy]
+		}
+
+		It("is taken from the authenticated request, whatever the client claims", func() {
+			env := newEnvironment(uniqueName("pr"), tmplName, time.Hour)
+			env.Annotations = map[string]string{
+				runwayv1alpha1.AnnotationChangedBy:         forged,
+				runwayv1alpha1.AnnotationDeleteRequestedBy: "2026-01-01T00:00:00Z someone-else",
+			}
+			Expect(asUser.Create(ctx, env)).To(Succeed())
+			Expect(stamp(env)).To(Equal(user))
+			Expect(env.Annotations).NotTo(HaveKey(runwayv1alpha1.AnnotationDeleteRequestedBy))
+
+			By("forging it in an update, with and without a real change")
+			env.Annotations[runwayv1alpha1.AnnotationChangedBy] = forged
+			Expect(asUser.Update(ctx, env)).To(Succeed())
+			Expect(stamp(env)).To(Equal(user))
+			delete(env.Annotations, runwayv1alpha1.AnnotationChangedBy)
+			env.Spec.TTL.Duration = 2 * time.Hour
+			Expect(asUser.Update(ctx, env)).To(Succeed())
+			Expect(stamp(env)).To(Equal(user))
+		})
+
+		It("stays the last person's when the controller writes", func() {
+			env := newEnvironment(uniqueName("pr"), tmplName, time.Hour)
+			Expect(asUser.Create(ctx, env)).To(Succeed())
+			// k8sClient has the same identity as the manager in this suite.
+			env.Finalizers = []string{runwayv1alpha1.Finalizer}
+			env.Annotations[runwayv1alpha1.AnnotationChangedBy] = "controller"
+			Expect(k8sClient.Update(ctx, env)).To(Succeed())
+			Expect(stamp(env)).To(Equal(user))
+			env.Status.Phase = runwayv1alpha1.PhaseReady
+			Expect(k8sClient.Status().Update(ctx, env)).To(Succeed())
+			Expect(stamp(env)).To(Equal(user))
+			env.Finalizers = nil
+			Expect(k8sClient.Update(ctx, env)).To(Succeed())
+		})
+
+		It("turns a delete request into the requester's name and the time", func() {
+			env := newEnvironment(uniqueName("pr"), tmplName, time.Hour)
+			Expect(asUser.Create(ctx, env)).To(Succeed())
+			env.Annotations[runwayv1alpha1.AnnotationDeleteRequested] = forged
+			Expect(asUser.Update(ctx, env)).To(Succeed())
+			Expect(env.Annotations).NotTo(HaveKey(runwayv1alpha1.AnnotationDeleteRequested))
+			Expect(env.Annotations[runwayv1alpha1.AnnotationDeleteRequestedBy]).To(MatchRegexp(`^\d{4}-\S+Z ` + user + `$`))
+		})
+	})
+
 	Context("validating webhook (rules that need other objects)", func() {
 		It("refuses an owner other than the caller", func() {
 			env := newEnvironment(uniqueName("pr"), tmplName, time.Hour)
-			env.Spec.Owner = "someone-else"
+			env.Spec.Owner = forged
 			err := asUser.Create(ctx, env)
 			Expect(err).To(MatchError(ContainSubstring("must be empty or your own username")))
 		})

@@ -35,4 +35,12 @@ resources:
     defaulting: true
     validation: true
     webhookVersion: v1
+- api:
+    crdVersion: v1
+  controller: true
+  domain: pranjalbareth.github.io
+  group: runway
+  kind: EnvironmentRecord
+  path: github.com/pranjalbareth/runway/api/v1alpha1
+  version: v1alpha1
 version: "3"

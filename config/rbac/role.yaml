@@ -10,6 +10,7 @@ rules:
   - limitranges
   - namespaces
   - resourcequotas
+  - secrets
   - services
   verbs:
   - create
@@ -19,6 +20,20 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
+  - get
 - apiGroups:
   - apps
   resources:
@@ -62,6 +77,19 @@ rules:
   - rbac.authorization.k8s.io
   resources:
   - rolebindings
+  - roles
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - runway.pranjalbareth.github.io
+  resources:
+  - environmentrecords
   verbs:
   - create
   - delete

@@ -4,6 +4,7 @@
 resources:
 - bases/runway.pranjalbareth.github.io_environmenttemplates.yaml
 - bases/runway.pranjalbareth.github.io_environments.yaml
+- bases/runway.pranjalbareth.github.io_environmentrecords.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

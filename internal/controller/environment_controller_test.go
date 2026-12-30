@@ -48,6 +48,7 @@ import (
 const (
 	// webComponent is the one component of newTemplate.
 	webComponent = "web"
+	alice        = "alice"
 	// apiComponent is the second component of the two-tier template.
 	apiComponent = "api"
 	modeVar      = "MODE"
@@ -80,7 +81,7 @@ func newEnvironment(name, template string, ttl time.Duration) *runwayv1alpha1.En
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: runwayv1alpha1.EnvironmentSpec{
 			Template: template,
-			Owner:    "alice",
+			Owner:    alice,
 			TTL:      metav1.Duration{Duration: ttl},
 		},
 	}
@@ -92,19 +93,23 @@ type harness struct {
 	reconciler *EnvironmentReconciler
 	clock      *testingclock.FakeClock
 	recorder   *events.FakeRecorder
+	logs       *fakeLogs
 }
 
 func newHarness(now time.Time) *harness {
 	clk := testingclock.NewFakeClock(now)
-	rec := events.NewFakeRecorder(100)
+	rec := events.NewFakeRecorder(1000)
+	logs := &fakeLogs{}
 	return &harness{
 		clock:    clk,
 		recorder: rec,
+		logs:     logs,
 		reconciler: &EnvironmentReconciler{
 			Client:   k8sClient,
 			Scheme:   k8sClient.Scheme(),
 			Clock:    clk,
 			Recorder: rec,
+			Logs:     logs,
 		},
 	}
 }
@@ -233,7 +238,7 @@ var _ = Describe("Environment reconciler", func() {
 			binding := &rbacv1.RoleBinding{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: nsName, Name: "runway-owner"}, binding)).To(Succeed())
 			Expect(binding.RoleRef.Name).To(Equal("edit"))
-			Expect(binding.Subjects).To(ConsistOf(rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: "User", Name: "alice"}))
+			Expect(binding.Subjects).To(ConsistOf(rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: "User", Name: alice}))
 
 			deploy := &appsv1.Deployment{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: nsName, Name: webComponent}, deploy)).To(Succeed())
@@ -453,7 +458,7 @@ var _ = Describe("Environment reconciler", func() {
 			env = getEnv(envName)
 			Expect(env.Status.ExpiresAt.Time).To(BeTemporally("==", env.CreationTimestamp.Add(2*time.Hour)))
 			Expect(env.DeletionTimestamp.IsZero()).To(BeTrue())
-			Expect(h.drainEvents()).To(ContainElement(ContainSubstring("TTLChanged")))
+			Expect(h.drainEvents()).To(ContainElement(And(ContainSubstring("Extended"), ContainSubstring("from 1h to 2h"))))
 		})
 	})
 
