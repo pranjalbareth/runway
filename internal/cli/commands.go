@@ -84,7 +84,7 @@ type App struct {
 
 // Run is the whole plugin.
 func (a *App) Run(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	if len(args) == 0 || args[0] == "help" || slices.Contains(args, "-h") || slices.Contains(args, "--help") {
 		_, err := fmt.Fprint(a.Out, Usage)
 		return err
 	}

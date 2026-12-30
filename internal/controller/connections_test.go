@@ -155,6 +155,13 @@ var _ = Describe("Connections", Ordered, func() {
 				ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: coreName}}},
 			}},
 		}
+		By("ignoring the helper that is only needed while packages are installed")
+		helper := core.DeepCopy()
+		helper.Name = packagePermissions
+		Expect(k8sClient.Create(ctx, helper)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, helper) })
+		Expect(state(look(), runwayv1alpha1.ConnectionCrossplane).State).To(Equal(runwayv1alpha1.StateConnected))
+
 		Expect(k8sClient.Create(ctx, core)).To(Succeed())
 		Expect(state(look(), runwayv1alpha1.ConnectionCrossplane).Message).To(Equal(`Its program "crossplane" is not running`))
 		Expect(k8sClient.Delete(ctx, core)).To(Succeed())

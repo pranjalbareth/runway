@@ -65,6 +65,9 @@ const (
 	stateTrue           = "True"
 	fieldKind           = "kind"
 	fieldName           = "name"
+	// packagePermissions grants rights while a Crossplane package is being
+	// installed. What is installed already runs without it.
+	packagePermissions = "crossplane-rbac-manager"
 	// providerBookkeeping is in the provider's errors about its own notes in
 	// Kubernetes. They say nothing about the cloud and pass by themselves.
 	providerBookkeeping = "cannot track ProviderConfig usage"
@@ -314,6 +317,9 @@ func (r *ConnectionsReconciler) checkCrossplane(ctx context.Context, s *runwayv1
 	}
 	for i := range deploys.Items {
 		d := &deploys.Items[i]
+		if d.Name == packagePermissions {
+			continue
+		}
 		if d.Spec.Replicas != nil && *d.Spec.Replicas > 0 && d.Status.AvailableReplicas == 0 {
 			offline(s, fmt.Sprintf("Its program %q is not running", d.Name))
 			return nil
