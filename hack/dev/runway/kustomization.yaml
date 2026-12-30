@@ -1,0 +1,15 @@
+# Runway for the local cluster: the released manifests, plus a fixed port for
+# the portal and this cluster's name. hack/dev/up.sh fills in the image.
+resources:
+- ../../../config/default
+- ../../../config/catalog
+- admin.yaml
+patches:
+- target: {kind: Service, name: runway-portal}
+  patch: |
+    - {op: add, path: /spec/type, value: NodePort}
+    - {op: add, path: /spec/ports/0/nodePort, value: 30090}
+- target: {kind: Deployment, name: runway-controller-manager}
+  patch: |
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --cluster-name=runway-dev}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: "--public-port=${PUBLIC_PORT}"}

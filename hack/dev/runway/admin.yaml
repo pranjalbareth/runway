@@ -1,0 +1,14 @@
+# Whoever signs in to the local portal as "admin" may choose the cloud on the
+# Connections page. The demo sign-in has no password, so it gets nothing more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: runway-dev-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runway-connections-admin-role
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: dev:admin

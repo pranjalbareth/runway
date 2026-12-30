@@ -55,12 +55,22 @@ generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and
 fmt: ## Run go fmt against code.
 	go fmt ./...
 
+# The portal's page. Node 22 is needed to build it, and nowhere at run time.
+web/node_modules: web/package-lock.json
+	cd web && npm ci --no-audit --no-fund
+	@touch web/node_modules
+
+.PHONY: web
+web: web/node_modules ## Build the portal's web page into internal/portal/dist, where the Go program embeds it.
+	cd web && npm run build
+
 .PHONY: vet
 vet: ## Run go vet against code.
 	go vet ./...
 
 .PHONY: test
-test: manifests generate fmt vet setup-envtest ## Run tests.
+test: manifests generate fmt vet setup-envtest web ## Run tests.
+	cd web && npm test
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
@@ -95,8 +105,9 @@ cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
 
 .PHONY: lint
-lint: golangci-lint ## Run golangci-lint linter
+lint: golangci-lint web/node_modules ## Run golangci-lint on the Go code, and eslint on the web page
 	"$(GOLANGCI_LINT)" run
+	cd web && npm run lint
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
@@ -109,8 +120,9 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 ##@ Build
 
 .PHONY: build
-build: manifests generate fmt vet ## Build manager binary.
+build: manifests generate fmt vet web ## Build the manager and the portal.
 	go build -o bin/manager cmd/main.go
+	go build -o bin/portal ./cmd/portal
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
@@ -138,13 +150,10 @@ docker-push: ## Push docker image with the manager.
 PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
 .PHONY: docker-buildx
 docker-buildx: ## Build and push docker image for the manager for cross-platform support
-	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
-	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
 	- $(CONTAINER_TOOL) buildx create --name runway-builder
 	$(CONTAINER_TOOL) buildx use runway-builder
-	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --tag ${IMG} -f Dockerfile.cross .
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --tag ${IMG} .
 	- $(CONTAINER_TOOL) buildx rm runway-builder
-	rm Dockerfile.cross
 
 .PHONY: build-installer
 build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
@@ -178,6 +187,28 @@ deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
+
+##@ Local cluster
+
+.PHONY: dev-up
+dev-up: ## Create or update the runway-dev kind cluster with everything in it.
+	hack/dev/up.sh
+
+.PHONY: dev-down
+dev-down: ## Delete the runway-dev kind cluster.
+	hack/dev/down.sh
+
+.PHONY: cloud-aws
+cloud-aws: ## Connect real AWS: make cloud-aws CREDENTIALS=file [REGION=us-east-1]. Costs money.
+	CREDENTIALS="$(CREDENTIALS)" REGION="$(REGION)" hack/dev/cloud-aws.sh
+
+.PHONY: render-clouds
+render-clouds: ## Check that MockCloud and AWS get the same resources. Contacts neither.
+	hack/dev/render-clouds.sh
+
+.PHONY: catalog
+catalog: ## Regenerate config/catalog from hack/catalog.
+	python3 hack/catalog/generate.py
 
 ##@ Dependencies
 
