@@ -61,7 +61,7 @@ metadata: {name: queue, namespace: env-demo, annotations: {crossplane.io/composi
 status: {atProvider: {arn: "arn:queue", url: "https://queue"}}
 YAML
     extra=(); [ "$kind" != Queue ] || extra=(--observed-resources "$work/observed.yaml")
-    crossplane render "$work/xr.yaml" "$(grep -l "^  name: $name\$" "$work"/composition-*.yaml)" "$work/functions.yaml" "${extra[@]}"
+    crossplane render --crossplane-version="v$CROSSPLANE_VERSION" --timeout=10m "$work/xr.yaml" "$(grep -l "^  name: $name\$" "$work"/composition-*.yaml)" "$work/functions.yaml" "${extra[@]}"
   done
 }
 render mockcloud us-east-1 http://mockcloud.mockcloud-system.svc.cluster.local:4566 > "$work/mockcloud"
