@@ -1,0 +1,55 @@
+# MockCloud, an AWS emulator, for this cluster only. Everything it knows is in
+# memory: when its pod restarts the buckets and queues are gone, and
+# Crossplane makes them again.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mockcloud-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mockcloud
+  namespace: mockcloud-system
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: mockcloud}}
+  template:
+    metadata:
+      labels: {app: mockcloud}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, runAsNonRoot: true}
+      containers:
+      - name: mockcloud
+        image: mockcloud:${MOCKCLOUD_TAG}
+        imagePullPolicy: Never
+        env:
+        # Queue URLs are handed to programs in other pods.
+        - {name: MOCKCLOUD_PUBLIC_URL, value: http://mockcloud.mockcloud-system.svc.cluster.local:4566}
+        - {name: MOCKCLOUD_S3_ROOT, value: /data/s3}
+        - {name: MOCKCLOUD_DYNAMODB_PERSIST, value: "off"}
+        - {name: MOCKCLOUD_ALLOWED_ORIGINS, value: "http://localhost:${CONSOLE_PORT}"}
+        ports: [{containerPort: 4566}, {containerPort: 4567}]
+        readinessProbe:
+          httpGet: {path: /mockcloud/health, port: 4566}
+          periodSeconds: 3
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 256Mi}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mockcloud
+  namespace: mockcloud-system
+spec:
+  type: NodePort
+  selector: {app: mockcloud}
+  ports:
+  - {name: api, port: 4566, targetPort: 4566, nodePort: 30566}
+  - {name: console, port: 4567, targetPort: 4567, nodePort: 30567}

@@ -1,0 +1,303 @@
+# How each add-on is built. There is one Composition per add-on and it does
+# not know which cloud it runs on: spec.backend is only passed on as the name
+# of the provider config. What works against MockCloud is therefore the same
+# path that runs against AWS.
+#
+# Object names are fixed (bucket, queue, cloud, postgres). Each environment has
+# its own namespace, so they cannot clash, and people can find them.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: postgres
+spec:
+  compositeTypeRef: {apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1, kind: Postgres}
+  mode: Pipeline
+  pipeline:
+  - step: build
+    functionRef: {name: function-go-templating}
+    input:
+      apiVersion: gotemplating.fn.crossplane.io/v1beta1
+      kind: GoTemplate
+      source: Inline
+      inline:
+        template: |
+          {{- $xr := .observed.composite.resource }}
+          {{- $labels := dict "app.kubernetes.io/managed-by" "runway" "runway.pranjalbareth.github.io/environment" $xr.spec.environment "runway.pranjalbareth.github.io/addon" "postgres" }}
+          # The name must stay "postgres": POSTGRES_HOST says so.
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: postgres
+            labels: {{ toJson $labels }}
+            annotations: {gotemplating.fn.crossplane.io/composition-resource-name: deployment}
+          spec:
+            replicas: 1
+            strategy: {type: Recreate}
+            selector: {matchLabels: {{ toJson $labels }}}
+            template:
+              metadata:
+                labels: {{ toJson $labels }}
+                annotations: {runway.pranjalbareth.github.io/secret-uid: {{ $xr.spec.secretUID | default "" | quote }}}
+              spec:
+                securityContext: {runAsUser: 70, runAsGroup: 70, fsGroup: 70, runAsNonRoot: true}
+                containers:
+                - name: postgres
+                  image: postgres:17-alpine
+                  args: ["-c", "shared_buffers=16MB", "-c", "max_connections=40"]
+                  envFrom: [{secretRef: {name: {{ $xr.spec.secretName }}}}]
+                  env: [{name: PGDATA, value: /data/pg}]
+                  ports: [{containerPort: 5432, protocol: TCP}]
+                  readinessProbe:
+                    exec: {command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U $POSTGRES_USER -d $POSTGRES_DB"]}
+                    periodSeconds: 3
+                  volumeMounts: [{name: data, mountPath: /data}]
+                # Throwaway data: it lives exactly as long as the pod.
+                volumes: [{name: data, emptyDir: {}}]
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: postgres
+            labels: {{ toJson $labels }}
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: service
+              gotemplating.fn.crossplane.io/ready: "True"
+          spec:
+            selector: {{ toJson $labels }}
+            ports: [{port: 5432, targetPort: 5432, protocol: TCP}]
+  - step: ready
+    functionRef: {name: function-auto-ready}
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: bucket
+spec:
+  compositeTypeRef: {apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1, kind: Bucket}
+  mode: Pipeline
+  pipeline:
+  - step: build
+    functionRef: {name: function-go-templating}
+    input:
+      apiVersion: gotemplating.fn.crossplane.io/v1beta1
+      kind: GoTemplate
+      source: Inline
+      inline:
+        template: |
+          {{- $xr := .observed.composite.resource }}
+          {{- $bucket := index (.observed.resources | default dict) "bucket" }}
+          apiVersion: s3.aws.m.upbound.io/v1beta1
+          kind: Bucket
+          metadata:
+            name: bucket
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: bucket
+              crossplane.io/external-name: {{ $xr.spec.cloudName }}
+          spec:
+            providerConfigRef: {kind: ClusterProviderConfig, name: {{ $xr.spec.backend }}}
+            forProvider:
+              region: {{ $xr.spec.region }}
+              # Empty the bucket when it is deleted.
+              forceDestroy: true
+              # The plain S3 tagging call, which every S3 has. The default asks
+              # a second service, S3 Control, first.
+              taggingAPI: S3
+              tags: {{ toJson ($xr.spec.tags | default dict) }}
+          ---
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: bucket
+            labels: {app.kubernetes.io/managed-by: runway}
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: secret
+              gotemplating.fn.crossplane.io/ready: "True"
+          stringData:
+            BUCKET_NAME: {{ $xr.spec.cloudName }}
+          {{- with $bucket }}{{ with .resource.status }}{{ with .atProvider }}{{ with .arn }}
+          ---
+          apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1
+          kind: Bucket
+          status:
+            arn: {{ . }}
+          {{- end }}{{ end }}{{ end }}{{ end }}
+  - step: ready
+    functionRef: {name: function-auto-ready}
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: queue
+spec:
+  compositeTypeRef: {apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1, kind: Queue}
+  mode: Pipeline
+  pipeline:
+  - step: build
+    functionRef: {name: function-go-templating}
+    input:
+      apiVersion: gotemplating.fn.crossplane.io/v1beta1
+      kind: GoTemplate
+      source: Inline
+      inline:
+        template: |
+          {{- $xr := .observed.composite.resource }}
+          {{- $seen := .observed.resources | default dict }}
+          {{- $deadLetter := index $seen "dead-letter" }}
+          {{- $queue := index $seen "queue" }}
+          apiVersion: sqs.aws.m.upbound.io/v1beta1
+          kind: Queue
+          metadata:
+            name: dead-letter
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: dead-letter
+          spec:
+            providerConfigRef: {kind: ClusterProviderConfig, name: {{ $xr.spec.backend }}}
+            forProvider:
+              name: {{ $xr.spec.cloudName }}-dead
+              region: {{ $xr.spec.region }}
+              tags: {{ toJson ($xr.spec.tags | default dict) }}
+          {{- /* The queue needs the ARN of the dead-letter queue, so it is made
+                 second. Once it exists its own setting is used if the ARN is
+                 not known for a moment: leaving it out would delete it. */}}
+          {{- $policy := "" }}
+          {{- with $deadLetter }}{{ with .resource.status }}{{ with .atProvider }}{{ with .arn }}
+          {{- $policy = dict "deadLetterTargetArn" . "maxReceiveCount" 3 | toJson }}
+          {{- end }}{{ end }}{{ end }}{{ end }}
+          {{- if and (not $policy) $queue }}{{ $policy = $queue.resource.spec.forProvider.redrivePolicy }}{{ end }}
+          {{- if $policy }}
+          ---
+          apiVersion: sqs.aws.m.upbound.io/v1beta1
+          kind: Queue
+          metadata:
+            name: queue
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: queue
+          spec:
+            providerConfigRef: {kind: ClusterProviderConfig, name: {{ $xr.spec.backend }}}
+            forProvider:
+              name: {{ $xr.spec.cloudName }}
+              region: {{ $xr.spec.region }}
+              redrivePolicy: {{ $policy | quote }}
+              visibilityTimeoutSeconds: 30
+              tags: {{ toJson ($xr.spec.tags | default dict) }}
+          {{- end }}
+          {{- with $queue }}{{ with .resource.status }}{{ with .atProvider }}{{ with .url }}
+          ---
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: queue
+            labels: {app.kubernetes.io/managed-by: runway}
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: secret
+              gotemplating.fn.crossplane.io/ready: "True"
+          stringData:
+            QUEUE_URL: {{ . }}
+          ---
+          apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1
+          kind: Queue
+          status:
+            arn: {{ $queue.resource.status.atProvider.arn }}
+            url: {{ . }}
+          {{- end }}{{ end }}{{ end }}{{ end }}
+  - step: ready
+    functionRef: {name: function-auto-ready}
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: cloudaccess
+spec:
+  compositeTypeRef: {apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1, kind: CloudAccess}
+  mode: Pipeline
+  pipeline:
+  - step: build
+    functionRef: {name: function-go-templating}
+    input:
+      apiVersion: gotemplating.fn.crossplane.io/v1beta1
+      kind: GoTemplate
+      source: Inline
+      inline:
+        template: |
+          {{- $xr := .observed.composite.resource }}
+          {{- $config := dict "kind" "ClusterProviderConfig" "name" $xr.spec.backend | toJson }}
+          {{- $statements := list }}
+          {{- if $xr.spec.bucket }}
+          {{- $statements = append $statements (dict "Effect" "Allow" "Action" (list "s3:ListBucket" "s3:GetObject" "s3:PutObject" "s3:DeleteObject")
+                "Resource" (list (printf "arn:aws:s3:::%s" $xr.spec.cloudName) (printf "arn:aws:s3:::%s/*" $xr.spec.cloudName))) }}
+          {{- end }}
+          {{- if $xr.spec.queue }}
+          {{- $statements = append $statements (dict "Effect" "Allow" "Action" (list "sqs:SendMessage" "sqs:ReceiveMessage" "sqs:DeleteMessage" "sqs:ChangeMessageVisibility" "sqs:GetQueueAttributes")
+                "Resource" (list (printf "arn:aws:sqs:%s:*:%s" $xr.spec.region $xr.spec.cloudName) (printf "arn:aws:sqs:%s:*:%s-dead" $xr.spec.region $xr.spec.cloudName))) }}
+          {{- end }}
+          apiVersion: iam.aws.m.upbound.io/v1beta1
+          kind: User
+          metadata:
+            name: cloud
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: user
+              crossplane.io/external-name: {{ $xr.spec.cloudName }}
+          spec:
+            providerConfigRef: {{ $config }}
+            forProvider:
+              forceDestroy: true
+              path: /runway/
+              tags: {{ toJson ($xr.spec.tags | default dict) }}
+          ---
+          apiVersion: iam.aws.m.upbound.io/v1beta1
+          kind: Policy
+          metadata:
+            name: cloud
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: policy
+              crossplane.io/external-name: {{ $xr.spec.cloudName }}
+          spec:
+            providerConfigRef: {{ $config }}
+            forProvider:
+              path: /runway/
+              description: What one Runway environment may use
+              policy: {{ dict "Version" "2012-10-17" "Statement" $statements | toJson | quote }}
+              tags: {{ toJson ($xr.spec.tags | default dict) }}
+          ---
+          apiVersion: iam.aws.m.upbound.io/v1beta1
+          kind: UserPolicyAttachment
+          metadata:
+            name: cloud
+            annotations: {gotemplating.fn.crossplane.io/composition-resource-name: attachment}
+          spec:
+            providerConfigRef: {{ $config }}
+            forProvider:
+              userSelector: {matchControllerRef: true}
+              policyArnSelector: {matchControllerRef: true}
+          ---
+          apiVersion: iam.aws.m.upbound.io/v1beta1
+          kind: AccessKey
+          metadata:
+            name: cloud
+            annotations: {gotemplating.fn.crossplane.io/composition-resource-name: key}
+          spec:
+            providerConfigRef: {{ $config }}
+            writeConnectionSecretToRef: {name: cloud-key}
+            forProvider:
+              userSelector: {matchControllerRef: true}
+          {{- $key := index (.observed.resources | default dict) "key" }}
+          {{- with $key }}{{ with .connectionDetails }}{{ if and .username .password }}
+          ---
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: cloud
+            labels: {app.kubernetes.io/managed-by: runway}
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: secret
+              gotemplating.fn.crossplane.io/ready: "True"
+          data:
+            AWS_REGION: {{ $xr.spec.region | b64enc }}
+            AWS_ACCESS_KEY_ID: {{ .username }}
+            AWS_SECRET_ACCESS_KEY: {{ .password }}
+            {{- with $xr.spec.endpointURL }}
+            AWS_ENDPOINT_URL: {{ . | b64enc }}
+            {{- end }}
+          {{- end }}{{ end }}{{ end }}
+  - step: ready
+    functionRef: {name: function-auto-ready}

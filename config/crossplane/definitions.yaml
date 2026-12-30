@@ -1,0 +1,123 @@
+# The add-on APIs. Runway writes one of these objects and Crossplane turns it
+# into the real thing (compositions.yaml).
+#
+# The backend, the names and the region can never change: switching them would
+# leave what already exists behind, with nobody responsible for it.
+#
+# It is one List so that the shared fields (the & and * marks) are written once.
+apiVersion: v1
+kind: List
+items:
+- apiVersion: apiextensions.crossplane.io/v2
+  kind: CompositeResourceDefinition
+  metadata:
+    name: postgreses.addons.runway.pranjalbareth.github.io
+  spec:
+    scope: Namespaced
+    group: addons.runway.pranjalbareth.github.io
+    names: {kind: Postgres, plural: postgreses}
+    versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [secretName, environment]
+              properties:
+                environment: {type: string, description: Name of the Environment.}
+                secretName: {type: string, description: Secret with the POSTGRES_ variables. Runway generates it.}
+                secretUID: {type: string, description: UID of that Secret. A new password needs a new database.}
+- apiVersion: apiextensions.crossplane.io/v2
+  kind: CompositeResourceDefinition
+  metadata:
+    name: buckets.addons.runway.pranjalbareth.github.io
+  spec:
+    scope: Namespaced
+    group: addons.runway.pranjalbareth.github.io
+    names: {kind: Bucket, plural: buckets}
+    versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec: &cloudSpec
+              type: object
+              required: [backend, cloudName, region]
+              properties:
+                backend: &fixedBackend
+                  type: string
+                  description: The provider config to use. It never changes.
+                  enum: [mockcloud, aws]
+                  x-kubernetes-validations: [{rule: self == oldSelf, message: the backend of an add-on never changes}]
+                cloudName: &fixedName
+                  type: string
+                  description: The name in the cloud, unique across accounts.
+                  x-kubernetes-validations: [{rule: self == oldSelf, message: the name of a cloud resource never changes}]
+                region: &fixedRegion
+                  type: string
+                  x-kubernetes-validations: [{rule: self == oldSelf, message: the region of a cloud resource never changes}]
+                tags: &tags
+                  type: object
+                  additionalProperties: {type: string}
+            status:
+              type: object
+              properties:
+                arn: {type: string}
+- apiVersion: apiextensions.crossplane.io/v2
+  kind: CompositeResourceDefinition
+  metadata:
+    name: queues.addons.runway.pranjalbareth.github.io
+  spec:
+    scope: Namespaced
+    group: addons.runway.pranjalbareth.github.io
+    names: {kind: Queue, plural: queues}
+    versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec: *cloudSpec
+            status:
+              type: object
+              properties:
+                arn: {type: string}
+                url: {type: string}
+# One per environment that has a bucket or a queue: the user its programs log
+# in as. It may use this environment's resources and nothing else.
+- apiVersion: apiextensions.crossplane.io/v2
+  kind: CompositeResourceDefinition
+  metadata:
+    name: cloudaccesses.addons.runway.pranjalbareth.github.io
+  spec:
+    scope: Namespaced
+    group: addons.runway.pranjalbareth.github.io
+    names: {kind: CloudAccess, plural: cloudaccesses}
+    versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [backend, cloudName, region]
+              properties:
+                backend: *fixedBackend
+                cloudName: *fixedName
+                region: *fixedRegion
+                tags: *tags
+                bucket: {type: boolean, description: Allow the environment's bucket.}
+                queue: {type: boolean, description: Allow the environment's queues.}
+                endpointURL: {type: string, description: Where programs find the cloud. Empty for the real AWS.}
