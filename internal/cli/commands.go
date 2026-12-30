@@ -206,6 +206,16 @@ func (a *App) create(ctx context.Context, fs *flag.FlagSet, args []string) error
 	if !ready {
 		return fmt.Errorf("%s ended before it was ready", env.Name)
 	}
+	// The controller writes the log first and the status right after it.
+	for range 10 {
+		if err := a.kube.Get(ctx, types.NamespacedName{Name: env.Name}, env); err != nil {
+			return err
+		}
+		if env.Status.Phase == runwayv1alpha1.PhaseReady {
+			break
+		}
+		time.Sleep(pollEvery)
+	}
 	return a.show(ctx, env.Name)
 }
 

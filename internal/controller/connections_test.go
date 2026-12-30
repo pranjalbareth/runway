@@ -186,6 +186,10 @@ var _ = Describe("Connections", Ordered, func() {
 		Expect(s.State).To(Equal(runwayv1alpha1.StateOffline))
 		Expect(s.Message).To(Equal("MockCloud did not answer"))
 		Expect(s.LastWorked.Time).To(BeTemporally("==", worked), "it still says when it last worked")
+		By("not blaming the cloud for the provider's own bookkeeping")
+		answer("mockcloud", "False", "cannot track ProviderConfig usage: cannot create object: already exists")
+		Expect(state(look(), runwayv1alpha1.ConnectionMockCloud).Message).To(Equal("MockCloud did not answer"))
+
 		By("naming refused credentials")
 		answer("mockcloud", "False", "api error InvalidClientTokenId: The security token included in the request is invalid")
 		Expect(state(look(), runwayv1alpha1.ConnectionMockCloud).Message).To(Equal("MockCloud refused Runway's credentials"))

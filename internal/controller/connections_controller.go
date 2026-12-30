@@ -65,6 +65,9 @@ const (
 	stateTrue           = "True"
 	fieldKind           = "kind"
 	fieldName           = "name"
+	// providerBookkeeping is in the provider's errors about its own notes in
+	// Kubernetes. They say nothing about the cloud and pass by themselves.
+	providerBookkeeping = "cannot track ProviderConfig usage"
 	// askedTag carries the time of the question on a probe object.
 	askedTag = "asked"
 )
@@ -405,6 +408,9 @@ func (r *ConnectionsReconciler) checkCloud(ctx context.Context, s *runwayv1alpha
 
 	asked, _ := time.Parse(time.RFC3339, nested(probe, "spec", "forProvider", "tags", askedTag))
 	status, _, message, _ := condition(probe, "Synced")
+	if strings.Contains(message, providerBookkeeping) {
+		status = "" // it did not get as far as asking the cloud, and tries again
+	}
 	switch {
 	case status == "False":
 		offline(s, cloudProblem(name, message))
