@@ -86,7 +86,9 @@ step "Runway"
 load "runway:$RUNWAY_TAG"
 make -s kustomize
 kubectl -n cert-manager rollout status deployment/cert-manager-webhook --timeout=5m
-runway=$(bin/kustomize build hack/dev/runway | sed "s#image: .*controller:latest#image: runway:$RUNWAY_TAG#")
+# Whatever name is there: "make deploy" and "make test-e2e" write their own. Only
+# in Deployments: the templates below them name images too.
+runway=$(bin/kustomize build hack/dev/runway | sed "/^kind: Deployment/,/^---/s#image: ..*#image: runway:$RUNWAY_TAG#")
 runway=${runway//'${PUBLIC_PORT}'/$PUBLIC_PORT}
 # The templates need Runway's webhook, which needs a moment. Everything else is
 # applied on the first try, so this only repeats the end.
