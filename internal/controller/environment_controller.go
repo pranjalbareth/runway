@@ -18,7 +18,10 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -42,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
+	"github.com/pranjalbareth/runway/internal/plan"
 )
 
 const (
@@ -50,6 +54,8 @@ const (
 	// namespaceGonePoll is the fallback for noticing that a namespace has
 	// finished terminating. The watch on owned Namespaces normally fires first.
 	namespaceGonePoll = 2 * time.Second
+	// conflictRetry is how often to look again at an object that is in the way.
+	conflictRetry = 30 * time.Second
 )
 
 // EnvironmentReconciler reconciles a Environment object
@@ -120,6 +126,13 @@ func (r *EnvironmentReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	// 6. Make the cluster match the spec.
 	blocked, err := r.ensureResources(ctx, env)
+	if errors.Is(err, errNotOurs) {
+		// Retrying cannot fix this and nothing will wake us when it is
+		// fixed, so report it and look again in a while.
+		env.Status.Phase = runwayv1alpha1.PhasePending
+		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonObjectConflict, err.Error())
+		return ctrl.Result{RequeueAfter: min(conflictRetry, Remaining(env, now))}, r.patchStatus(ctx, env, original)
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -217,6 +230,17 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, env *runway
 		return true, nil
 	}
 
+	// The same function the webhook used to accept the request. It can still
+	// fail here if the template was edited since; then what is already
+	// running is left alone.
+	p, err := plan.Resolve(env, tmpl)
+	if err != nil {
+		env.Status.Phase = runwayv1alpha1.PhasePending
+		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonInvalidPlan,
+			fmt.Sprintf("This environment no longer fits template %q: %s", tmpl.Name, err))
+		return true, nil
+	}
+
 	// Namespace. Never adopt one we did not create: it may hold someone
 	// else's workloads, and owning it would delete them on expiry.
 	nsName := env.NamespaceName()
@@ -237,11 +261,11 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, env *runway
 	fixed := metav1.ObjectMeta{Name: objectName, Namespace: nsName}
 
 	quota := &corev1.ResourceQuota{ObjectMeta: fixed}
-	if err := r.ensure(ctx, env, quota, func() { mutateQuota(quota, tmpl) }); err != nil {
+	if err := r.ensure(ctx, env, quota, func() { mutateQuota(quota, p.Size) }); err != nil {
 		return false, err
 	}
 	limits := &corev1.LimitRange{ObjectMeta: fixed}
-	if err := r.ensure(ctx, env, limits, func() { mutateLimitRange(limits, tmpl) }); err != nil {
+	if err := r.ensure(ctx, env, limits, func() { mutateLimitRange(limits, p.Size) }); err != nil {
 		return false, err
 	}
 	policy := &networkingv1.NetworkPolicy{ObjectMeta: fixed}
@@ -255,33 +279,83 @@ func (r *EnvironmentReconciler) ensureResources(ctx context.Context, env *runway
 		}
 	}
 
-	workload := metav1.ObjectMeta{Name: env.Name, Namespace: nsName}
-	deploy := &appsv1.Deployment{ObjectMeta: workload}
-	if err := r.ensure(ctx, env, deploy, func() { mutateDeployment(deploy, env, tmpl) }); err != nil {
+	var waiting []string
+	for _, comp := range p.Components {
+		named := metav1.ObjectMeta{Name: comp.Name, Namespace: nsName}
+		deploy := &appsv1.Deployment{ObjectMeta: named}
+		if err := r.ensure(ctx, env, deploy, func() { mutateDeployment(deploy, env, comp) }); err != nil {
+			return false, err
+		}
+		svc := &corev1.Service{ObjectMeta: named}
+		if err := r.ensure(ctx, env, svc, func() { mutateService(svc, env, comp) }); err != nil {
+			return false, err
+		}
+		if !deploymentReady(deploy) {
+			waiting = append(waiting, comp.Name)
+		}
+	}
+	if err := r.pruneComponents(ctx, env, p); err != nil {
 		return false, err
 	}
-	svc := &corev1.Service{ObjectMeta: workload}
-	if err := r.ensure(ctx, env, svc, func() { mutateService(svc, env, tmpl) }); err != nil {
-		return false, err
-	}
-	env.Status.URL = urlFor(env, tmpl)
+	env.Status.URL = urlFor(env, p)
 
-	if deploymentAvailable(deploy) {
+	if len(waiting) == 0 {
 		env.Status.Phase = runwayv1alpha1.PhaseReady
-		setReady(env, metav1.ConditionTrue, runwayv1alpha1.ReasonAvailable, "Workload is available")
+		setReady(env, metav1.ConditionTrue, runwayv1alpha1.ReasonAvailable, "Everything is up")
 	} else {
 		env.Status.Phase = runwayv1alpha1.PhaseProvisioning
-		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonProvisioning, "Waiting for the workload to become available")
+		setReady(env, metav1.ConditionFalse, runwayv1alpha1.ReasonProvisioning, "Waiting for "+strings.Join(waiting, ", ")+" to start")
 	}
 	return false, nil
 }
 
+// pruneComponents removes what is left of components the template no longer has.
+func (r *EnvironmentReconciler) pruneComponents(ctx context.Context, env *runwayv1alpha1.Environment, p *plan.Plan) error {
+	stale := func(obj client.Object) bool {
+		name := obj.GetLabels()[runwayv1alpha1.LabelComponent]
+		return name != "" && metav1.IsControlledBy(obj, env) &&
+			!slices.ContainsFunc(p.Components, func(c plan.Component) bool { return c.Name == name })
+	}
+	var deploys appsv1.DeploymentList
+	if err := r.List(ctx, &deploys, client.InNamespace(env.NamespaceName())); err != nil {
+		return err
+	}
+	var services corev1.ServiceList
+	if err := r.List(ctx, &services, client.InNamespace(env.NamespaceName())); err != nil {
+		return err
+	}
+	var gone []client.Object
+	for i := range deploys.Items {
+		gone = append(gone, &deploys.Items[i])
+	}
+	for i := range services.Items {
+		gone = append(gone, &services.Items[i])
+	}
+	for _, obj := range gone {
+		if stale(obj) {
+			if err := r.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// errNotOurs means an object with a name we need exists but was not created
+// by this Environment.
+var errNotOurs = errors.New("already exists and was not created by Runway")
+
 // ensure creates obj if it is missing, or updates it if mutate changes it.
 // Every object gets the Environment as its controller owner, which does two
 // things: garbage collection removes it with the Environment, and a change to
-// it wakes up the reconciler.
+// it wakes up the reconciler. An object somebody else made is never adopted:
+// the owner may edit their namespace, and taking over their object would
+// overwrite it now and delete it at expiry.
 func (r *EnvironmentReconciler) ensure(ctx context.Context, env *runwayv1alpha1.Environment, obj client.Object, mutate func()) error {
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, obj, func() error {
+		if obj.GetUID() != "" && !metav1.IsControlledBy(obj, env) {
+			return errNotOurs
+		}
 		mutate()
 		addLabels(obj, env)
 		return controllerutil.SetControllerReference(env, obj, r.Scheme)
@@ -310,7 +384,13 @@ func setReady(env *runwayv1alpha1.Environment, status metav1.ConditionStatus, re
 	})
 }
 
-func deploymentAvailable(d *appsv1.Deployment) bool {
+// deploymentReady reports whether the Deployment runs the version we asked
+// for. "Available" alone can describe the previous version, so the status must
+// also be about the current generation with every pod updated.
+func deploymentReady(d *appsv1.Deployment) bool {
+	if d.Status.ObservedGeneration < d.Generation || d.Status.UpdatedReplicas < *d.Spec.Replicas {
+		return false
+	}
 	for _, c := range d.Status.Conditions {
 		if c.Type == appsv1.DeploymentAvailable {
 			return c.Status == corev1.ConditionTrue

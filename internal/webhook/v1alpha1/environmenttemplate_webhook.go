@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
+	"github.com/pranjalbareth/runway/internal/plan"
 )
 
 var templateResource = runwayv1alpha1.SchemeGroupVersion.WithResource("environmenttemplates").GroupResource()
@@ -90,15 +91,38 @@ func validateTemplate(tmpl *runwayv1alpha1.EnvironmentTemplate) error {
 		errs = append(errs, field.Invalid(spec.Child("maxLifetime"), tmpl.Spec.MaxLifetime.Duration.String(),
 			fmt.Sprintf("must be at least maxTTL (%s)", tmpl.Spec.MaxTTL.Duration)))
 	}
-	if tmpl.Spec.Replicas > tmpl.Spec.Quota.Pods {
-		errs = append(errs, field.Invalid(spec.Child("replicas"), tmpl.Spec.Replicas,
-			fmt.Sprintf("must fit in quota.pods (%d)", tmpl.Spec.Quota.Pods)))
+	for i, size := range tmpl.Spec.Sizes {
+		path := spec.Child("sizes").Index(i)
+		if size.CPU.Sign() <= 0 {
+			errs = append(errs, field.Invalid(path.Child("cpu"), size.CPU.String(), "must be greater than zero"))
+		}
+		if size.Memory.Sign() <= 0 {
+			errs = append(errs, field.Invalid(path.Child("memory"), size.Memory.String(), "must be greater than zero"))
+		}
 	}
-	if tmpl.Spec.Quota.CPU.Sign() <= 0 {
-		errs = append(errs, field.Invalid(spec.Child("quota", "cpu"), tmpl.Spec.Quota.CPU.String(), "must be greater than zero"))
+
+	entryExists := tmpl.Spec.Entry == ""
+	for i, c := range tmpl.Spec.Components {
+		path := spec.Child("components").Index(i)
+		entryExists = entryExists || c.Name == tmpl.Spec.Entry
+		if c.Name == string(runwayv1alpha1.AddonPostgres) {
+			errs = append(errs, field.Invalid(path.Child("name"), c.Name, "is reserved for the postgres add-on"))
+		}
+		if c.Replicas > tmpl.Spec.MaxReplicas && tmpl.Spec.MaxReplicas > 0 {
+			errs = append(errs, field.Invalid(path.Child("replicas"), c.Replicas,
+				fmt.Sprintf("must not be more than maxReplicas (%d)", tmpl.Spec.MaxReplicas)))
+		}
 	}
-	if tmpl.Spec.Quota.Memory.Sign() <= 0 {
-		errs = append(errs, field.Invalid(spec.Child("quota", "memory"), tmpl.Spec.Quota.Memory.String(), "must be greater than zero"))
+	if !entryExists {
+		errs = append(errs, field.Invalid(spec.Child("entry"), tmpl.Spec.Entry, "must be the name of a component"))
+	}
+
+	// An Environment that changes nothing must be possible, or the template
+	// is useless. Ask the same function that will judge real requests.
+	if len(errs) == 0 {
+		if _, err := plan.Resolve(&runwayv1alpha1.Environment{}, tmpl); err != nil {
+			errs = append(errs, field.Invalid(spec, tmpl.Name, "the template's own defaults do not work: "+err.Error()))
+		}
 	}
 
 	if len(errs) > 0 {

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -30,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
+	"github.com/pranjalbareth/runway/internal/plan"
 )
 
 const (
@@ -86,8 +88,9 @@ func (d *EnvironmentDefaulter) Default(ctx context.Context, obj *runwayv1alpha1.
 // +kubebuilder:webhook:path=/validate-runway-pranjalbareth-github-io-v1alpha1-environment,mutating=false,failurePolicy=fail,sideEffects=None,groups=runway.pranjalbareth.github.io,resources=environments,verbs=create;update,versions=v1alpha1,name=venvironment-v1alpha1.kb.io,admissionReviewVersions=v1
 
 // EnvironmentValidator enforces the rules that need other objects: the
-// template must exist, the TTL must fit the template, and each owner gets a
-// limited number of Environments. Rules that only need the object itself live
+// template must exist, the request must fit it (internal/plan decides that),
+// the TTL must fit too, and each owner gets a limited number of Environments.
+// Rules that only need the object itself live
 // in the ValidatingAdmissionPolicy under config/admission.
 type EnvironmentValidator struct {
 	Reader client.Reader
@@ -109,6 +112,9 @@ func (v *EnvironmentValidator) ValidateCreate(ctx context.Context, obj *runwayv1
 	if obj.Spec.TTL.Duration > tmpl.Spec.MaxTTL.Duration {
 		return nil, invalid(obj, field.Invalid(spec.Child("ttl"), obj.Spec.TTL.Duration.String(),
 			fmt.Sprintf("template %q allows at most %s at creation", tmpl.Name, tmpl.Spec.MaxTTL.Duration)))
+	}
+	if _, err := plan.Resolve(obj, tmpl); err != nil {
+		return nil, invalid(obj, plan.FieldErrors(err)...)
 	}
 
 	// Environments that are still being deleted count too: their namespace
@@ -136,9 +142,9 @@ func (v *EnvironmentValidator) ValidateUpdate(ctx context.Context, oldObj, newOb
 	if !newObj.DeletionTimestamp.IsZero() {
 		return nil, nil
 	}
-	// Only a TTL change needs checking. Everything else (labels, the
+	// Only a changed spec needs checking. Everything else (labels, the
 	// controller adding its finalizer) passes without reading the template.
-	if newObj.Spec.TTL.Duration == oldObj.Spec.TTL.Duration {
+	if equality.Semantic.DeepEqual(newObj.Spec, oldObj.Spec) {
 		return nil, nil
 	}
 
@@ -146,9 +152,21 @@ func (v *EnvironmentValidator) ValidateUpdate(ctx context.Context, oldObj, newOb
 	if ferr != nil {
 		return nil, invalid(newObj, ferr)
 	}
-	if newObj.Spec.TTL.Duration > tmpl.Spec.MaxLifetime.Duration {
+	if newObj.Spec.TTL.Duration != oldObj.Spec.TTL.Duration && newObj.Spec.TTL.Duration > tmpl.Spec.MaxLifetime.Duration {
 		return nil, invalid(newObj, field.Invalid(field.NewPath("spec", "ttl"), newObj.Spec.TTL.Duration.String(),
 			fmt.Sprintf("template %q allows a total lifetime of at most %s", tmpl.Name, tmpl.Spec.MaxLifetime.Duration)))
+	}
+
+	// A template can be edited after an environment was built from it, so the
+	// environment may no longer fit. Extending it must still work: check the
+	// plan only when something other than the TTL changed.
+	rest := newObj.Spec.DeepCopy()
+	rest.TTL = oldObj.Spec.TTL
+	if equality.Semantic.DeepEqual(*rest, oldObj.Spec) {
+		return nil, nil
+	}
+	if _, err := plan.Resolve(newObj, tmpl); err != nil {
+		return nil, invalid(newObj, plan.FieldErrors(err)...)
 	}
 	return nil, nil
 }
@@ -172,6 +190,6 @@ func (v *EnvironmentValidator) template(ctx context.Context, env *runwayv1alpha1
 	return tmpl, nil
 }
 
-func invalid(env *runwayv1alpha1.Environment, err *field.Error) error {
-	return apierrors.NewInvalid(environmentKind, env.Name, field.ErrorList{err})
+func invalid(env *runwayv1alpha1.Environment, errs ...*field.Error) error {
+	return apierrors.NewInvalid(environmentKind, env.Name, errs)
 }

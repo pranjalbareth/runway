@@ -28,3 +28,6 @@ go.work
 
 # Kubeconfig might contain secrets
 *.kubeconfig
+
+# Kubeconfig for the kind clusters this project creates
+.kube/

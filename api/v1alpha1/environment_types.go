@@ -50,6 +50,12 @@ const (
 	ReasonNamespaceConflict = "NamespaceConflict"
 	ReasonExpired           = "Expired"
 	ReasonDeleting          = "Deleting"
+	// ReasonInvalidPlan means the template was edited so that this
+	// environment's choices no longer fit it.
+	ReasonInvalidPlan = "InvalidPlan"
+	// ReasonObjectConflict means an object with a name Runway needs already
+	// exists in the namespace and was not created by Runway.
+	ReasonObjectConflict = "ObjectConflict"
 )
 
 const (
@@ -59,15 +65,37 @@ const (
 	LabelEnvironment = "runway.pranjalbareth.github.io/environment"
 	// LabelTemplate records which template an Environment was created from.
 	LabelTemplate = "runway.pranjalbareth.github.io/template"
+	// LabelComponent names the component a Deployment, Service or pod belongs to.
+	LabelComponent = "runway.pranjalbareth.github.io/component"
 	// NamespacePrefix is put in front of the Environment name to get its namespace.
 	NamespacePrefix = "env-"
 )
 
-// EnvironmentParameters are the per-environment overrides of the template.
-type EnvironmentParameters struct {
-	// image overrides the template's container image.
+// ComponentOverride changes one component of the template.
+type ComponentOverride struct {
+	// name of the template component to change.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=30
+	Name string `json:"name"`
+
+	// image replaces the template's container image.
 	// +optional
+	// +kubebuilder:validation:MaxLength=255
 	Image string `json:"image,omitempty"`
+
+	// replicas replaces the template's number of pods.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// env adds variables, or replaces template variables with the same name.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=30
+	Env []EnvVar `json:"env,omitempty"`
 }
 
 // EnvironmentSpec defines the desired state of Environment
@@ -87,9 +115,61 @@ type EnvironmentSpec struct {
 	// +optional
 	TTL metav1.Duration `json:"ttl,omitzero"`
 
-	// parameters override values from the template.
+	// size is one of the template's sizes. Defaults to the first.
 	// +optional
-	Parameters EnvironmentParameters `json:"parameters,omitzero"`
+	// +kubebuilder:validation:MaxLength=20
+	Size string `json:"size,omitempty"`
+
+	// publicURL gives the environment an address outside the cluster.
+	// +optional
+	PublicURL bool `json:"publicURL,omitempty"`
+
+	// addons are backing services to add, from those the template allows.
+	// +optional
+	// +listType=set
+	Addons []AddonName `json:"addons,omitempty"`
+
+	// components override parts of the template, by component name.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=4
+	Components []ComponentOverride `json:"components,omitempty"`
+}
+
+// Backend is where an add-on really runs.
+// +kubebuilder:validation:Enum=cluster;mockcloud;aws
+type Backend string
+
+const (
+	// BackendCluster means the add-on runs in the environment's namespace.
+	BackendCluster Backend = "cluster"
+	// BackendMockCloud means the add-on runs on MockCloud, the AWS emulator.
+	BackendMockCloud Backend = "mockcloud"
+	// BackendAWS means the add-on runs on real AWS.
+	BackendAWS Backend = "aws"
+)
+
+// AddonStatus is what is known about one add-on.
+type AddonStatus struct {
+	// name of the add-on.
+	Name AddonName `json:"name"`
+
+	// backend it was created on. It never changes afterwards.
+	// +optional
+	Backend Backend `json:"backend,omitempty"`
+
+	// ready is true once the add-on can be used.
+	Ready bool `json:"ready"`
+
+	// message says what is being waited for, or what went wrong.
+	// +optional
+	Message string `json:"message,omitempty"`
+
+	// secretName is the Secret in the environment's namespace that holds the
+	// connection details. The details themselves are never copied here.
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
 }
 
 // EnvironmentStatus defines the observed state of Environment.
@@ -111,6 +191,17 @@ type EnvironmentStatus struct {
 	// +optional
 	URL string `json:"url,omitempty"`
 
+	// externalURL is the public address. It is set only once the Gateway has
+	// accepted the route, so an address shown here works.
+	// +optional
+	ExternalURL string `json:"externalURL,omitempty"`
+
+	// addons reports each backing service.
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Addons []AddonStatus `json:"addons,omitempty"`
+
 	// observedGeneration is the spec generation the status was computed from.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -129,7 +220,7 @@ type EnvironmentStatus struct {
 // +kubebuilder:printcolumn:name="Owner",type=string,JSONPath=`.spec.owner`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="Expires",type=string,JSONPath=`.status.expiresAt`
-// +kubebuilder:printcolumn:name="URL",type=string,JSONPath=`.status.url`,priority=1
+// +kubebuilder:printcolumn:name="URL",type=string,JSONPath=`.status.externalURL`,priority=1
 
 // Environment is the Schema for the environments API
 type Environment struct {

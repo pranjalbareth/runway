@@ -29,7 +29,7 @@ spec:
     - jsonPath: .status.expiresAt
       name: Expires
       type: string
-    - jsonPath: .status.url
+    - jsonPath: .status.externalURL
       name: URL
       priority: 1
       type: string
@@ -58,18 +58,88 @@ spec:
           spec:
             description: spec defines the desired state of Environment
             properties:
+              addons:
+                description: addons are backing services to add, from those the template
+                  allows.
+                items:
+                  description: AddonName is a backing service an environment can ask
+                    for.
+                  enum:
+                  - postgres
+                  - bucket
+                  - queue
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              components:
+                description: components override parts of the template, by component
+                  name.
+                items:
+                  description: ComponentOverride changes one component of the template.
+                  properties:
+                    env:
+                      description: env adds variables, or replaces template variables
+                        with the same name.
+                      items:
+                        description: |-
+                          EnvVar is one plain environment variable. It is not a place for secrets:
+                          anyone who may read the template or the Environment can read the value.
+                        properties:
+                          name:
+                            description: name of the variable.
+                            maxLength: 128
+                            pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                            type: string
+                          value:
+                            description: value of the variable. $(OTHER) refers to
+                              a variable an add-on provides.
+                            maxLength: 4096
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      maxItems: 30
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                    image:
+                      description: image replaces the template's container image.
+                      maxLength: 255
+                      type: string
+                    name:
+                      description: name of the template component to change.
+                      maxLength: 30
+                      minLength: 1
+                      type: string
+                    replicas:
+                      description: replicas replaces the template's number of pods.
+                      format: int32
+                      maximum: 10
+                      minimum: 1
+                      type: integer
+                  required:
+                  - name
+                  type: object
+                maxItems: 4
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               owner:
                 description: |-
                   owner is the user who gets edit rights in the environment's namespace.
                   The defaulting webhook sets it to the authenticated user on create.
                 type: string
-              parameters:
-                description: parameters override values from the template.
-                properties:
-                  image:
-                    description: image overrides the template's container image.
-                    type: string
-                type: object
+              publicURL:
+                description: publicURL gives the environment an address outside the
+                  cluster.
+                type: boolean
+              size:
+                description: size is one of the template's sizes. Defaults to the
+                  first.
+                maxLength: 20
+                type: string
               template:
                 description: template is the name of the EnvironmentTemplate to build
                   from.
@@ -86,6 +156,45 @@ spec:
           status:
             description: status defines the observed state of Environment
             properties:
+              addons:
+                description: addons reports each backing service.
+                items:
+                  description: AddonStatus is what is known about one add-on.
+                  properties:
+                    backend:
+                      description: backend it was created on. It never changes afterwards.
+                      enum:
+                      - cluster
+                      - mockcloud
+                      - aws
+                      type: string
+                    message:
+                      description: message says what is being waited for, or what
+                        went wrong.
+                      type: string
+                    name:
+                      description: name of the add-on.
+                      enum:
+                      - postgres
+                      - bucket
+                      - queue
+                      type: string
+                    ready:
+                      description: ready is true once the add-on can be used.
+                      type: boolean
+                    secretName:
+                      description: |-
+                        secretName is the Secret in the environment's namespace that holds the
+                        connection details. The details themselves are never copied here.
+                      type: string
+                  required:
+                  - name
+                  - ready
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               conditions:
                 description: conditions holds the Ready condition.
                 items:
@@ -151,6 +260,11 @@ spec:
                   expiresAt is creationTimestamp + spec.ttl. The environment is deleted
                   on the first reconcile at or after this time.
                 format: date-time
+                type: string
+              externalURL:
+                description: |-
+                  externalURL is the public address. It is set only once the Gateway has
+                  accepted the route, so an address shown here works.
                 type: string
               namespace:
                 description: namespace is the namespace created for this environment.

@@ -17,8 +17,8 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.image
-      name: Image
+    - jsonPath: .spec.title
+      name: Title
       type: string
     - jsonPath: .spec.maxTTL
       name: MaxTTL
@@ -52,67 +52,207 @@ spec:
           spec:
             description: spec defines the desired state of EnvironmentTemplate
             properties:
-              image:
-                description: image is the default container image.
-                minLength: 1
+              addons:
+                description: addons lists the add-ons that are allowed, and which
+                  are always included.
+                items:
+                  description: TemplateAddon allows one add-on in environments built
+                    from the template.
+                  properties:
+                    always:
+                      description: always adds it to every environment. Otherwise
+                        it is only offered.
+                      type: boolean
+                    name:
+                      description: name of the add-on.
+                      enum:
+                      - postgres
+                      - bucket
+                      - queue
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              allowPublicURL:
+                description: allowPublicURL lets an environment ask for a public address.
+                type: boolean
+              components:
+                description: components are the parts of the application.
+                items:
+                  description: |-
+                    TemplateComponent is one part of the application. It becomes one
+                    Deployment and one Service, both named after the component, so components
+                    reach each other at http://<name>:<port>.
+                  properties:
+                    args:
+                      description: |-
+                        args replaces the image's arguments. It lets a template run a small
+                        program on a stock public image instead of publishing its own.
+                      items:
+                        type: string
+                      maxItems: 20
+                      type: array
+                    command:
+                      description: command replaces the image's entrypoint.
+                      items:
+                        type: string
+                      maxItems: 20
+                      type: array
+                    env:
+                      description: env holds plain environment variables.
+                      items:
+                        description: |-
+                          EnvVar is one plain environment variable. It is not a place for secrets:
+                          anyone who may read the template or the Environment can read the value.
+                        properties:
+                          name:
+                            description: name of the variable.
+                            maxLength: 128
+                            pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                            type: string
+                          value:
+                            description: value of the variable. $(OTHER) refers to
+                              a variable an add-on provides.
+                            maxLength: 4096
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      maxItems: 30
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                    image:
+                      description: image is the default container image.
+                      maxLength: 255
+                      minLength: 1
+                      type: string
+                    name:
+                      description: name of the component.
+                      maxLength: 30
+                      pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    port:
+                      description: port is the container port the Service exposes.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    replicas:
+                      default: 1
+                      description: replicas is the default number of pods. Defaults
+                        to 1.
+                      format: int32
+                      maximum: 10
+                      minimum: 1
+                      type: integer
+                  required:
+                  - image
+                  - name
+                  - port
+                  type: object
+                maxItems: 4
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              description:
+                description: description says in a sentence or two what the template
+                  is for.
+                maxLength: 500
+                type: string
+              entry:
+                description: entry is the component that receives public traffic.
+                  Defaults to the first.
+                type: string
+              icon:
+                description: icon is the name of a catalog icon.
+                maxLength: 30
                 type: string
               maxLifetime:
                 description: maxLifetime is the longest total TTL an environment can
                   be extended to.
                 type: string
-              maxTTL:
-                description: maxTTL is the longest TTL allowed when an environment
-                  is created.
-                type: string
-              port:
-                description: port is the container port the Service exposes.
-                format: int32
-                maximum: 65535
-                minimum: 1
-                type: integer
-              quota:
-                description: quota caps what one environment may use.
-                properties:
-                  cpu:
-                    anyOf:
-                    - type: integer
-                    - type: string
-                    description: cpu is the total CPU for the namespace, for example
-                      "1".
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
-                  memory:
-                    anyOf:
-                    - type: integer
-                    - type: string
-                    description: memory is the total memory for the namespace, for
-                      example "1Gi".
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
-                  pods:
-                    description: pods is the largest number of pods in the namespace.
-                    format: int32
-                    maximum: 50
-                    minimum: 1
-                    type: integer
-                required:
-                - cpu
-                - memory
-                - pods
-                type: object
-              replicas:
-                default: 1
-                description: replicas is the number of pods. Defaults to 1.
+              maxReplicas:
+                default: 3
+                description: maxReplicas is the most pods one component may be raised
+                  to. Defaults to 3.
                 format: int32
                 maximum: 10
                 minimum: 1
                 type: integer
+              maxTTL:
+                description: maxTTL is the longest TTL allowed when an environment
+                  is created.
+                type: string
+              sizes:
+                description: sizes a user can choose from. The first is the default.
+                items:
+                  description: TemplateSize is one choice of how much an environment
+                    may use.
+                  properties:
+                    cpu:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: cpu is the total CPU for the namespace, for example
+                        "1".
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: memory is the total memory for the namespace, for
+                        example "1Gi".
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    name:
+                      description: name of the size, for example "small".
+                      maxLength: 20
+                      pattern: ^[a-z][a-z0-9-]*$
+                      type: string
+                    pods:
+                      description: pods is the largest number of pods in the namespace.
+                      format: int32
+                      maximum: 50
+                      minimum: 1
+                      type: integer
+                  required:
+                  - cpu
+                  - memory
+                  - name
+                  - pods
+                  type: object
+                maxItems: 5
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              tags:
+                description: tags help people find the template.
+                items:
+                  type: string
+                maxItems: 10
+                type: array
+                x-kubernetes-list-type: set
+              title:
+                description: title is the name people see in the catalog. Defaults
+                  to the object's name.
+                maxLength: 60
+                type: string
             required:
-            - image
+            - components
             - maxLifetime
             - maxTTL
-            - port
-            - quota
+            - sizes
             type: object
         required:
         - spec

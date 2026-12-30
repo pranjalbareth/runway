@@ -209,16 +209,27 @@ func (s *Server) load(r *http.Request, user string, kube client.Client) (pageDat
 		return data, err
 	}
 
-	ports := map[string]int32{}
+	type entry struct {
+		name string
+		port int32
+	}
+	entries := map[string]entry{}
 	for i := range tmpls.Items {
 		t := &tmpls.Items[i]
-		ports[t.Name] = t.Spec.Port
+		first := t.Spec.Components[0]
+		for _, c := range t.Spec.Components {
+			if c.Name == t.Spec.EntryName() {
+				first = c
+			}
+		}
+		entries[t.Name] = entry{first.Name, first.Port}
+		size := t.Spec.Sizes[0]
 		data.Templates = append(data.Templates, templateView{
 			Name:        t.Name,
-			Image:       t.Spec.Image,
-			CPU:         t.Spec.Quota.CPU.String(),
-			Memory:      t.Spec.Quota.Memory.String(),
-			Pods:        t.Spec.Quota.Pods,
+			Image:       first.Image,
+			CPU:         size.CPU.String(),
+			Memory:      size.Memory.String(),
+			Pods:        size.Pods,
 			MaxTTL:      short(t.Spec.MaxTTL.Duration),
 			MaxLifetime: short(t.Spec.MaxLifetime.Duration),
 		})
@@ -251,8 +262,8 @@ func (s *Server) load(r *http.Request, user string, kube client.Client) (pageDat
 				v.Reason = c.Message
 			}
 		}
-		if port, ok := ports[e.Spec.Template]; ok && e.Status.Namespace != "" {
-			v.Forward = fmt.Sprintf("kubectl port-forward -n %s service/%s 8080:%d", e.Status.Namespace, e.Name, port)
+		if to, ok := entries[e.Spec.Template]; ok && e.Status.Namespace != "" {
+			v.Forward = fmt.Sprintf("kubectl port-forward -n %s service/%s 8080:%d", e.Status.Namespace, to.name, to.port)
 		}
 		data.Envs = append(data.Envs, v)
 	}
@@ -317,10 +328,15 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, user string, kub
 		Spec: runwayv1alpha1.EnvironmentSpec{
 			Template: r.FormValue("template"),
 			TTL:      metav1.Duration{Duration: ttl},
-			Parameters: runwayv1alpha1.EnvironmentParameters{
-				Image: strings.TrimSpace(r.FormValue("image")),
-			},
 		},
+	}
+	if image := strings.TrimSpace(r.FormValue("image")); image != "" {
+		tmpl := &runwayv1alpha1.EnvironmentTemplate{}
+		if err := kube.Get(r.Context(), types.NamespacedName{Name: env.Spec.Template}, tmpl); err != nil {
+			s.respond(w, r, user, kube, "", err)
+			return
+		}
+		env.Spec.Components = []runwayv1alpha1.ComponentOverride{{Name: tmpl.Spec.EntryName(), Image: image}}
 	}
 	// No owner is set here. The webhook fills it in from the impersonated
 	// user, exactly as it does for kubectl.

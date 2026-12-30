@@ -45,6 +45,14 @@ import (
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
 )
 
+const (
+	// webComponent is the one component of newTemplate.
+	webComponent = "web"
+	// apiComponent is the second component of the two-tier template.
+	apiComponent = "api"
+	modeVar      = "MODE"
+)
+
 var nameCounter int
 
 // uniqueName gives every spec its own objects so specs cannot affect each other.
@@ -57,14 +65,10 @@ func newTemplate(name string) *runwayv1alpha1.EnvironmentTemplate {
 	return &runwayv1alpha1.EnvironmentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: runwayv1alpha1.EnvironmentTemplateSpec{
-			Image:    "nginx:1.27",
-			Port:     8080,
-			Replicas: 1,
-			Quota: runwayv1alpha1.TemplateQuota{
-				CPU:    resource.MustParse("1"),
-				Memory: resource.MustParse("1Gi"),
-				Pods:   4,
-			},
+			Components: []runwayv1alpha1.TemplateComponent{{Name: webComponent, Image: "nginx:1.27", Port: 8080, Replicas: 1}},
+			Sizes: []runwayv1alpha1.TemplateSize{{
+				Name: "small", CPU: resource.MustParse("1"), Memory: resource.MustParse("1Gi"), Pods: 4,
+			}},
 			MaxTTL:      metav1.Duration{Duration: 72 * time.Hour},
 			MaxLifetime: metav1.Duration{Duration: 168 * time.Hour},
 		},
@@ -165,6 +169,11 @@ func markDeploymentAvailable(namespace, name string) {
 	GinkgoHelper()
 	d := &appsv1.Deployment{}
 	Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, d)).To(Succeed())
+	d.Status.ObservedGeneration = d.Generation
+	d.Status.Replicas = *d.Spec.Replicas
+	d.Status.UpdatedReplicas = *d.Spec.Replicas
+	d.Status.ReadyReplicas = *d.Spec.Replicas
+	d.Status.AvailableReplicas = *d.Spec.Replicas
 	d.Status.Conditions = []appsv1.DeploymentCondition{{
 		Type:   appsv1.DeploymentAvailable,
 		Status: corev1.ConditionTrue,
@@ -227,24 +236,24 @@ var _ = Describe("Environment reconciler", func() {
 			Expect(binding.Subjects).To(ConsistOf(rbacv1.Subject{APIGroup: rbacv1.GroupName, Kind: "User", Name: "alice"}))
 
 			deploy := &appsv1.Deployment{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: nsName, Name: envName}, deploy)).To(Succeed())
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: nsName, Name: webComponent}, deploy)).To(Succeed())
 			Expect(deploy.Spec.Template.Spec.Containers[0].Image).To(Equal("nginx:1.27"))
 			Expect(metav1.IsControlledBy(deploy, env)).To(BeTrue())
 
 			svc := &corev1.Service{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: nsName, Name: envName}, svc)).To(Succeed())
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: nsName, Name: webComponent}, svc)).To(Succeed())
 			Expect(svc.Spec.Ports[0].Port).To(Equal(int32(8080)))
 
 			By("reporting Provisioning until the workload is available")
 			Expect(env.Status.Phase).To(Equal(runwayv1alpha1.PhaseProvisioning))
 			Expect(env.Status.Namespace).To(Equal(nsName))
-			Expect(env.Status.URL).To(Equal(fmt.Sprintf("http://%s.%s.svc.cluster.local:8080", envName, nsName)))
+			Expect(env.Status.URL).To(Equal(fmt.Sprintf("http://%s.%s.svc.cluster.local:8080", webComponent, nsName)))
 			Expect(env.Status.ExpiresAt.Time).To(BeTemporally("==", env.CreationTimestamp.Add(time.Hour)))
 			Expect(env.Status.ObservedGeneration).To(Equal(env.Generation))
 			Expect(readyCondition(env).Reason).To(Equal(runwayv1alpha1.ReasonProvisioning))
 
 			By("reporting Ready once the Deployment is available")
-			markDeploymentAvailable(nsName, envName)
+			markDeploymentAvailable(nsName, webComponent)
 			h.reconcile(envName)
 			env = getEnv(envName)
 			Expect(env.Status.Phase).To(Equal(runwayv1alpha1.PhaseReady))
@@ -259,7 +268,7 @@ var _ = Describe("Environment reconciler", func() {
 
 			before := getEnv(envName)
 			deployBefore := &appsv1.Deployment{}
-			key := types.NamespacedName{Namespace: before.NamespaceName(), Name: envName}
+			key := types.NamespacedName{Namespace: before.NamespaceName(), Name: webComponent}
 			Expect(k8sClient.Get(ctx, key, deployBefore)).To(Succeed())
 
 			h.reconcile(envName)
@@ -274,12 +283,12 @@ var _ = Describe("Environment reconciler", func() {
 
 		It("uses the environment's own image when one is given", func() {
 			env := newEnvironment(envName, tmplName, time.Hour)
-			env.Spec.Parameters.Image = "ghcr.io/acme/api:pr-1423"
+			env.Spec.Components = []runwayv1alpha1.ComponentOverride{{Name: webComponent, Image: "ghcr.io/acme/api:pr-1423"}}
 			Expect(k8sClient.Create(ctx, env)).To(Succeed())
 			newHarness(env.CreationTimestamp.Time).provision(envName)
 
 			deploy := &appsv1.Deployment{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "env-" + envName, Name: envName}, deploy)).To(Succeed())
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "env-" + envName, Name: webComponent}, deploy)).To(Succeed())
 			Expect(deploy.Spec.Template.Spec.Containers[0].Image).To(Equal("ghcr.io/acme/api:pr-1423"))
 		})
 
@@ -291,17 +300,84 @@ var _ = Describe("Environment reconciler", func() {
 
 			tmpl := &runwayv1alpha1.EnvironmentTemplate{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: tmplName}, tmpl)).To(Succeed())
-			tmpl.Spec.Image = "nginx:1.28"
-			tmpl.Spec.Quota.Pods = 8
+			tmpl.Spec.Components[0].Image = "nginx:1.28"
+			tmpl.Spec.Sizes[0].Pods = 8
 			Expect(k8sClient.Update(ctx, tmpl)).To(Succeed())
 			h.reconcile(envName)
 
 			deploy := &appsv1.Deployment{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "env-" + envName, Name: envName}, deploy)).To(Succeed())
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "env-" + envName, Name: webComponent}, deploy)).To(Succeed())
 			Expect(deploy.Spec.Template.Spec.Containers[0].Image).To(Equal("nginx:1.28"))
 			quota := &corev1.ResourceQuota{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "env-" + envName, Name: objectName}, quota)).To(Succeed())
 			Expect(quota.Spec.Hard.Pods().Value()).To(Equal(int64(8)))
+		})
+	})
+
+	Context("several components", func() {
+		// twoTier is a template with a second component that runs a program
+		// given in args.
+		twoTier := func() *runwayv1alpha1.EnvironmentTemplate {
+			tmpl := newTemplate(uniqueName("two"))
+			tmpl.Spec.MaxReplicas = 3
+			tmpl.Spec.Components = append(tmpl.Spec.Components, runwayv1alpha1.TemplateComponent{
+				Name: apiComponent, Image: "api:1", Port: 9000, Replicas: 1, Args: []string{"serve"},
+				Env: []runwayv1alpha1.EnvVar{{Name: modeVar, Value: "a"}},
+			})
+			return tmpl
+		}
+
+		It("builds one Deployment and one Service each, and is Ready only when all are", func() {
+			tmpl := twoTier()
+			tmpl.Spec.Entry = apiComponent
+			Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
+			env := newEnvironment(envName, tmpl.Name, time.Hour)
+			two := int32(2)
+			env.Spec.Components = []runwayv1alpha1.ComponentOverride{{Name: apiComponent, Replicas: &two,
+				Env: []runwayv1alpha1.EnvVar{{Name: modeVar, Value: "b"}}}}
+			Expect(k8sClient.Create(ctx, env)).To(Succeed())
+			h := newHarness(env.CreationTimestamp.Time)
+			h.provision(envName)
+
+			ns := env.NamespaceName()
+			api := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: apiComponent}, api)).To(Succeed())
+			Expect(*api.Spec.Replicas).To(Equal(int32(2)))
+			Expect(api.Spec.Template.Spec.Containers[0].Args).To(Equal([]string{"serve"}))
+			Expect(api.Spec.Template.Spec.Containers[0].Env).To(ConsistOf(corev1.EnvVar{Name: modeVar, Value: "b"}))
+			svc := &corev1.Service{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: ns, Name: apiComponent}, svc)).To(Succeed())
+			Expect(svc.Spec.Selector).To(HaveKeyWithValue(runwayv1alpha1.LabelComponent, apiComponent), "must not send traffic to web")
+
+			markDeploymentAvailable(ns, webComponent)
+			h.reconcile(envName)
+			env = getEnv(envName)
+			Expect(env.Status.Phase).To(Equal(runwayv1alpha1.PhaseProvisioning))
+			Expect(readyCondition(env).Message).To(Equal("Waiting for api to start"))
+			Expect(env.Status.URL).To(Equal("http://api." + ns + ".svc.cluster.local:9000"))
+
+			markDeploymentAvailable(ns, apiComponent)
+			h.reconcile(envName)
+			Expect(getEnv(envName).Status.Phase).To(Equal(runwayv1alpha1.PhaseReady))
+		})
+
+		It("removes a component that the template no longer has", func() {
+			tmpl := twoTier()
+			Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
+			env := newEnvironment(envName, tmpl.Name, time.Hour)
+			Expect(k8sClient.Create(ctx, env)).To(Succeed())
+			h := newHarness(env.CreationTimestamp.Time)
+			h.provision(envName)
+
+			tmpl.Spec.Components = tmpl.Spec.Components[:1]
+			Expect(k8sClient.Update(ctx, tmpl)).To(Succeed())
+			h.reconcile(envName)
+
+			key := types.NamespacedName{Namespace: env.NamespaceName(), Name: apiComponent}
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &appsv1.Deployment{}))).To(BeTrue())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.Service{}))).To(BeTrue())
+			key.Name = webComponent
+			Expect(k8sClient.Get(ctx, key, &appsv1.Deployment{})).To(Succeed())
 		})
 	})
 
@@ -406,6 +482,45 @@ var _ = Describe("Environment reconciler", func() {
 			Expect(getEnv(envName).DeletionTimestamp.IsZero()).To(BeFalse())
 		})
 
+		It("leaves running workloads alone when a template edit makes the request impossible", func() {
+			env := newEnvironment(envName, tmplName, time.Hour)
+			env.Spec.Size = "small"
+			Expect(k8sClient.Create(ctx, env)).To(Succeed())
+			h := newHarness(env.CreationTimestamp.Time)
+			h.provision(envName)
+
+			tmpl := &runwayv1alpha1.EnvironmentTemplate{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: tmplName}, tmpl)).To(Succeed())
+			tmpl.Spec.Sizes[0].Name = "tiny"
+			Expect(k8sClient.Update(ctx, tmpl)).To(Succeed())
+			h.reconcile(envName)
+
+			Expect(readyCondition(getEnv(envName)).Reason).To(Equal(runwayv1alpha1.ReasonInvalidPlan))
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: env.NamespaceName(), Name: webComponent}, &appsv1.Deployment{})).To(Succeed())
+		})
+
+		It("never takes over an object the owner made in their namespace", func() {
+			env := newEnvironment(envName, tmplName, time.Hour)
+			Expect(k8sClient.Create(ctx, env)).To(Succeed())
+			h := newHarness(env.CreationTimestamp.Time)
+			h.provision(envName)
+
+			key := types.NamespacedName{Namespace: env.NamespaceName(), Name: webComponent}
+			Expect(k8sClient.Delete(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}})).To(Succeed())
+			theirs := &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
+				Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 1234}}},
+			}
+			Expect(k8sClient.Create(ctx, theirs)).To(Succeed())
+			res := h.reconcile(envName)
+
+			Expect(res.RequeueAfter).To(Equal(conflictRetry))
+			Expect(readyCondition(getEnv(envName)).Reason).To(Equal(runwayv1alpha1.ReasonObjectConflict))
+			Expect(k8sClient.Get(ctx, key, theirs)).To(Succeed())
+			Expect(theirs.OwnerReferences).To(BeEmpty())
+			Expect(theirs.Spec.Ports[0].Port).To(Equal(int32(1234)))
+		})
+
 		It("never adopts or deletes a namespace it did not create", func() {
 			foreign := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "env-" + envName}}
 			Expect(k8sClient.Create(ctx, foreign)).To(Succeed())
@@ -471,7 +586,7 @@ var _ = Describe("Environment controller under a manager", Ordered, func() {
 		Expect(k8sClient.Create(ctx, newTemplate(tmplName))).To(Succeed())
 		Expect(k8sClient.Create(ctx, newEnvironment(envName, tmplName, 12*time.Second))).To(Succeed())
 
-		deployKey := types.NamespacedName{Namespace: "env-" + envName, Name: envName}
+		deployKey := types.NamespacedName{Namespace: "env-" + envName, Name: webComponent}
 		Eventually(func() error {
 			return k8sClient.Get(ctx, deployKey, &appsv1.Deployment{})
 		}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
@@ -485,7 +600,7 @@ var _ = Describe("Environment controller under a manager", Ordered, func() {
 		By("rolling out a template edit without anyone touching the Environment (template watch)")
 		tmpl := &runwayv1alpha1.EnvironmentTemplate{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: tmplName}, tmpl)).To(Succeed())
-		tmpl.Spec.Image = "nginx:1.28"
+		tmpl.Spec.Components[0].Image = "nginx:1.28"
 		Expect(k8sClient.Update(ctx, tmpl)).To(Succeed())
 		Eventually(func() string {
 			d := &appsv1.Deployment{}

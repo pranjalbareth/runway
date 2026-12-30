@@ -411,10 +411,12 @@ kind: EnvironmentTemplate
 metadata:
   name: %s
 spec:
-  image: registry.k8s.io/pause:3.10
-  port: 8080
-  replicas: 1
-  quota:
+  components:
+  - name: app
+    image: registry.k8s.io/pause:3.10
+    port: 8080
+  sizes:
+  - name: small
     cpu: "1"
     memory: 1Gi
     pods: 4

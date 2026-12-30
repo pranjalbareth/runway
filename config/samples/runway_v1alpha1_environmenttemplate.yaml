@@ -3,12 +3,25 @@ kind: EnvironmentTemplate
 metadata:
   name: web-small
 spec:
-  image: nginx:1.27
-  port: 80
-  replicas: 1
-  quota:
+  title: Small web app
+  description: One web server and nothing else. A starting point for your own templates.
+  icon: globe
+  tags: [web, starter]
+  components:
+  - name: web
+    image: nginx:1.27
+    port: 80
+    replicas: 1
+  sizes: # the first is the default
+  - name: small
     cpu: "1"
     memory: 1Gi
     pods: 5
+  - name: medium
+    cpu: "2"
+    memory: 2Gi
+    pods: 8
+  maxReplicas: 3
+  allowPublicURL: true
   maxTTL: 72h
   maxLifetime: 168h

@@ -34,6 +34,9 @@ import (
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
 )
 
+// webComponent is the one component of newTemplate.
+const webComponent = "web"
+
 var nameCounter int
 
 func uniqueName(prefix string) string {
@@ -57,14 +60,10 @@ func newTemplate(name string) *runwayv1alpha1.EnvironmentTemplate {
 	return &runwayv1alpha1.EnvironmentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: runwayv1alpha1.EnvironmentTemplateSpec{
-			Image:    "nginx:1.27",
-			Port:     8080,
-			Replicas: 1,
-			Quota: runwayv1alpha1.TemplateQuota{
-				CPU:    resource.MustParse("1"),
-				Memory: resource.MustParse("1Gi"),
-				Pods:   4,
-			},
+			Components: []runwayv1alpha1.TemplateComponent{{Name: webComponent, Image: "nginx:1.27", Port: 8080, Replicas: 1}},
+			Sizes: []runwayv1alpha1.TemplateSize{{
+				Name: "small", CPU: resource.MustParse("1"), Memory: resource.MustParse("1Gi"), Pods: 4,
+			}},
 			MaxTTL:      metav1.Duration{Duration: 8 * time.Hour},
 			MaxLifetime: metav1.Duration{Duration: 24 * time.Hour},
 		},
@@ -153,6 +152,56 @@ var _ = Describe("Environment admission", func() {
 
 			env.Spec.TTL.Duration = 25 * time.Hour
 			Expect(asUser.Update(ctx, env)).To(MatchError(ContainSubstring("total lifetime of at most 24h0m0s")))
+		})
+
+		DescribeTable("refuses what the plan refuses, naming the field",
+			func(change func(*runwayv1alpha1.EnvironmentSpec), want string) {
+				env := newEnvironment(uniqueName("pr"), tmplName, time.Hour)
+				change(&env.Spec)
+				Expect(asUser.Create(ctx, env)).To(MatchError(ContainSubstring(want)))
+
+				By("refusing the same thing as an edit")
+				ok := newEnvironment(uniqueName("pr"), tmplName, time.Hour)
+				Expect(asUser.Create(ctx, ok)).To(Succeed())
+				change(&ok.Spec)
+				Expect(asUser.Update(ctx, ok)).To(MatchError(ContainSubstring(want)))
+			},
+			Entry("unknown component", func(s *runwayv1alpha1.EnvironmentSpec) {
+				s.Components = []runwayv1alpha1.ComponentOverride{{Name: "cache", Image: "x"}}
+			}, "spec.components[0].name"),
+			Entry("unknown size", func(s *runwayv1alpha1.EnvironmentSpec) { s.Size = "huge" }, "choose one of: small"),
+			Entry("too many replicas", func(s *runwayv1alpha1.EnvironmentSpec) {
+				s.Components = []runwayv1alpha1.ComponentOverride{{Name: webComponent, Replicas: new(int32(4))}}
+			}, "at most 3 replicas"),
+			Entry("public URL", func(s *runwayv1alpha1.EnvironmentSpec) { s.PublicURL = true }, "does not allow a public URL"),
+			Entry("add-on", func(s *runwayv1alpha1.EnvironmentSpec) {
+				s.Addons = []runwayv1alpha1.AddonName{runwayv1alpha1.AddonBucket}
+			}, `does not allow the add-on "bucket"`),
+		)
+
+		It("counts add-on pods against the size", func() {
+			tmpl := newTemplate(uniqueName("db"))
+			tmpl.Spec.Addons = []runwayv1alpha1.TemplateAddon{{Name: runwayv1alpha1.AddonPostgres}}
+			tmpl.Spec.Sizes[0].Pods = 1
+			Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
+			env := newEnvironment(uniqueName("pr"), tmpl.Name, time.Hour)
+			env.Spec.Addons = []runwayv1alpha1.AddonName{runwayv1alpha1.AddonPostgres}
+			Expect(asUser.Create(ctx, env)).To(MatchError(ContainSubstring("needs 2 pods, add-ons included")))
+		})
+
+		It("still lets an environment be extended after a template edit made it invalid", func() {
+			tmpl := newTemplate(uniqueName("edited"))
+			Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
+			env := newEnvironment(uniqueName("pr"), tmpl.Name, time.Hour)
+			env.Spec.Size = "small"
+			Expect(asUser.Create(ctx, env)).To(Succeed())
+			tmpl.Spec.Sizes[0].Name = "tiny"
+			Expect(k8sClient.Update(ctx, tmpl)).To(Succeed())
+
+			env.Spec.TTL.Duration = 2 * time.Hour
+			Expect(asUser.Update(ctx, env)).To(Succeed())
+			env.Spec.Components = []runwayv1alpha1.ComponentOverride{{Name: webComponent, Image: "nginx:1.28"}}
+			Expect(asUser.Update(ctx, env)).To(MatchError(ContainSubstring("choose one of: tiny")))
 		})
 
 		It("does not block updates that leave the TTL alone, even if the template is gone", func() {
@@ -275,10 +324,24 @@ var _ = Describe("Environment admission", func() {
 		It("refuses inconsistent templates", func() {
 			bad := newTemplate(uniqueName("bad"))
 			bad.Spec.MaxTTL.Duration = 48 * time.Hour // above maxLifetime (24h)
-			bad.Spec.Replicas = 5                     // above quota.pods (4)
+			bad.Spec.Components[0].Replicas = 5       // above sizes[0].pods (4)
+			bad.Spec.MaxReplicas = 3
+			bad.Spec.Entry = "nobody"
 			err := k8sClient.Create(ctx, bad)
 			Expect(err).To(MatchError(ContainSubstring("must be at least maxTTL")))
-			Expect(err).To(MatchError(ContainSubstring("must fit in quota.pods")))
+			Expect(err).To(MatchError(ContainSubstring("must not be more than maxReplicas (3)")))
+			Expect(err).To(MatchError(ContainSubstring("must be the name of a component")))
+
+			By("refusing defaults that cannot fit the default size")
+			full := newTemplate(uniqueName("full"))
+			full.Spec.Components[0].Replicas = 5
+			full.Spec.MaxReplicas = 5
+			Expect(k8sClient.Create(ctx, full)).To(MatchError(ContainSubstring("needs 5 pods")))
+
+			By("refusing a component that would clash with the database add-on")
+			clash := newTemplate(uniqueName("clash"))
+			clash.Spec.Components[0].Name = "postgres"
+			Expect(k8sClient.Create(ctx, clash)).To(MatchError(ContainSubstring("reserved for the postgres add-on")))
 		})
 	})
 })

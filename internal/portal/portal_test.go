@@ -59,8 +59,10 @@ func newTemplate(name string) *runwayv1alpha1.EnvironmentTemplate {
 	return &runwayv1alpha1.EnvironmentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: runwayv1alpha1.EnvironmentTemplateSpec{
-			Image: "nginx:1.27", Port: 80, Replicas: 1,
-			Quota:       runwayv1alpha1.TemplateQuota{CPU: resource.MustParse("1"), Memory: resource.MustParse("1Gi"), Pods: 5},
+			Components: []runwayv1alpha1.TemplateComponent{{Name: "web", Image: "nginx:1.27", Port: 80, Replicas: 1}},
+			Sizes: []runwayv1alpha1.TemplateSize{{
+				Name: "small", CPU: resource.MustParse("1"), Memory: resource.MustParse("1Gi"), Pods: 5,
+			}},
 			MaxTTL:      metav1.Duration{Duration: 8 * time.Hour},
 			MaxLifetime: metav1.Duration{Duration: 12 * time.Hour},
 		},
@@ -188,7 +190,7 @@ var _ = Describe("Portal", func() {
 		By("showing the phase and the port-forward command once the controller has provisioned it")
 		Eventually(alice.page, 10*time.Second, 200*time.Millisecond).Should(And(
 			ContainSubstring("Provisioning"),
-			ContainSubstring("kubectl port-forward -n env-"+name+" service/"+name+" 8080:80"),
+			ContainSubstring("kubectl port-forward -n env-"+name+" service/web 8080:80"),
 			ContainSubstring("1 of 3 in use"),
 		))
 	})
