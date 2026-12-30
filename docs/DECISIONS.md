@@ -237,3 +237,25 @@ about resources that may still cost money. Here the provider has already
 confirmed that the resource is gone.
 
 **Rejected.** Doing it after a fixed waiting time: that proves nothing.
+
+## Crossplane counts as running without its package helper
+
+**What.** The Crossplane check ignores the Deployment `crossplane-rbac-manager`.
+
+**Why.** It only grants rights while a package is being installed. On a slow
+disk it lost its leader election and restarted, and for that minute every
+template with an add-on was switched off, although all add-ons worked.
+
+**Rejected.** Waiting some minutes before saying "offline". That would also
+hide real outages.
+
+## Saved logs come from the newest pod that has started
+
+**What.** When an environment is deleted, Runway reads the log of the newest
+started pod of each component.
+
+**Why.** The browser test deleted an environment one second after adding a
+replica. The newest pod had no log yet, and the one that had was ignored.
+
+**Rejected.** Saving the logs of every pod. The spec asks for one per
+component, and the size limit is easier to keep.

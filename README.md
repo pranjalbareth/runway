@@ -328,7 +328,11 @@ Generated, or scaffolding from kubebuilder: `zz_generated.*`, `config/crd`, most
 - **Egress is open.** The NetworkPolicy isolates ingress only.
 - **Public URLs are plain HTTP.** The shared gateway has no certificate.
 - **Postgres is throwaway.** It has no volume. If its pod restarts, the data is gone.
+- **An edit can interrupt a component with one replica**, usually for less than a minute. The old pod goes before the new one starts, because an extra pod might not fit into the size. Use two replicas to avoid it.
+- **A cloud resource can show up as "repaired" while it is being created.** Crossplane's AWS provider sometimes creates an access key, fails to note it down, and creates another. The log shows both. Deleting the environment removes both.
+- **The Helm chart belongs in the namespace `runway-system`.** Another one also needs the manager's `--system-namespace` flag.
 - **AWS is built and not tested**, see [docs/aws.md](docs/aws.md).
+- **The local cluster is heavy.** After `make dev-up` on a stopped cluster, a small laptop needs up to 20 minutes until everything is calm. Until then requests can time out and connections can show as offline. It settles by itself.
 - **Add-ons need memory.** Each Crossplane AWS provider is a program of about 1 GB on disk, and three of them run.
 - **NetworkPolicy needs a CNI that enforces it.** kind's default CNI does in recent versions; some others do not.
 
