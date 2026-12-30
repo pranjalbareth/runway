@@ -329,6 +329,25 @@ var _ = Describe("Activity log", func() {
 			Expect(rec.Spec.Ended).NotTo(BeNil())
 			Expect(rec.Spec.Entries).To(ContainElement(HaveField("Message", `The container log of "web" could not be saved`)))
 		})
+
+		It("come from the newest pod that has started", func() {
+			made := metav1.Now()
+			pod := func(name string, age time.Duration, started bool) corev1.Pod {
+				p := corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+					Name: name, CreationTimestamp: metav1.NewTime(made.Add(-age)), Labels: componentLabels(env, webComponent),
+				}}
+				state := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}
+				if started {
+					state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+				}
+				p.Status.ContainerStatuses = []corev1.ContainerStatus{{State: state}}
+				return p
+			}
+			oldest, running, starting := pod("oldest", time.Hour, true), pod("running", time.Minute, true), pod("starting", time.Second, false)
+			for _, pods := range [][]corev1.Pod{{oldest, running, starting}, {starting, running, oldest}} {
+				Expect(podPerComponent(pods)[webComponent].Name).To(Equal("running"))
+			}
+		})
 	})
 
 	Context("clean-up", func() {

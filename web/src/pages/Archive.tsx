@@ -70,6 +70,7 @@ function SavedLogs({ record }: { record: string }) {
     <section className="panel">
       <h2>Saved container logs</h2>
       <Trouble text={trouble} />
+      {logs && !Object.keys(logs).length && <p>No log could be saved. The entries above say why.</p>}
       {logs ? Object.entries(logs).map(([name, text]) => <div key={name}><h3>{name}</h3><pre tabIndex={0}>{text || 'It wrote nothing.'}</pre></div>)
         : <div><p className="muted">The last 200 lines of each component. Only the owner and admins can read them.</p><button type="button" onClick={show}>Show the logs</button></div>}
     </section>

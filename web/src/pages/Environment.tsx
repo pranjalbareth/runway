@@ -40,7 +40,7 @@ export function EnvironmentPage({ name, session }: { name: string; session: Sess
           <Sure label="Delete" question={`Delete ${name} and everything in it?`} yes="Yes, delete" busy={busy} onYes={() => { act(api(`environments/${name}`, 'DELETE')); }} />
         </>
       )}
-      command={[`kubectl runway activity ${name} -f`, `kubectl runway describe ${name}`, `kubectl -n ${ns} get pods,services,httproutes`, `kubectl runway extend ${name} --by 1h`, `kubectl runway delete ${name}`]}>
+      command={[`kubectl runway activity ${name} -f`, `kubectl runway describe ${name}`, `kubectl -n ${ns} get pods,services,httproutes`, `kubectl runway extend ${name} 1h`, `kubectl runway delete ${name}`]}>
       <Trouble text={trouble ?? (error && `${error} What you see may be old.`)} />
       <div className="split">
         <section className="panel" aria-label="Live activity">

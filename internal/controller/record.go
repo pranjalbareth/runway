@@ -234,7 +234,8 @@ func (r *EnvironmentReconciler) saveContainerLogs(ctx context.Context, env *runw
 	return nil
 }
 
-// podPerComponent picks the newest pod of each component.
+// podPerComponent picks the newest pod of each component that has started. A pod
+// that is still starting, for example after an edit, has no log to read.
 func podPerComponent(pods []corev1.Pod) map[string]*corev1.Pod {
 	out := map[string]*corev1.Pod{}
 	for i := range pods {
@@ -243,11 +244,19 @@ func podPerComponent(pods []corev1.Pod) map[string]*corev1.Pod {
 		if name == "" {
 			continue
 		}
-		if best := out[name]; best == nil || best.CreationTimestamp.Before(&p.CreationTimestamp) {
+		best := out[name]
+		if best == nil || hasStarted(p) && !hasStarted(best) ||
+			hasStarted(p) == hasStarted(best) && best.CreationTimestamp.Before(&p.CreationTimestamp) {
 			out[name] = p
 		}
 	}
 	return out
+}
+
+func hasStarted(p *corev1.Pod) bool {
+	return slices.ContainsFunc(p.Status.ContainerStatuses, func(c corev1.ContainerStatus) bool {
+		return c.State.Running != nil || c.State.Terminated != nil || c.LastTerminationState.Terminated != nil
+	})
 }
 
 // generatedPasswords collects the sensitive values of the Secrets made for
