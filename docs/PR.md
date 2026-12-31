@@ -1,8 +1,7 @@
 # Pull request texts
 
-`gh` was not signed in on this machine, so the two pull requests could not be
-opened. Both branches are pushed unless the last section says otherwise. Open
-each one as a **draft**.
+The descriptions of the two Phase 3 pull requests, one for Runway and one for
+MockCloud.
 
 ## Runway: `phase-3` into `main`
 

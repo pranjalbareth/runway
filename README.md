@@ -31,7 +31,7 @@ Ready      Everything is up after 41 seconds
 
 ## Why it exists
 
-[Runway v0](https://github.com/pranjalbareth/runway) was a Node.js app that destroyed environments with `setTimeout`. When the process restarted, every timer was gone and expired environments lived forever. The fix there was to check a stored `expires_at` on boot.
+[Runway v0](https://github.com/pranjalbareth/runway-v0) was a Node.js app that destroyed environments with `setTimeout`. When the process restarted, every timer was gone and expired environments lived forever. The fix there was to check a stored `expires_at` on boot.
 
 That fix is the whole idea behind a Kubernetes controller, so this version is built as one. There is no timer. Expiry is a fact computed from the object (`creationTimestamp + spec.ttl`), and every reconcile checks it. A controller that was down for an hour deletes everything that expired in that hour on its first pass.
 
