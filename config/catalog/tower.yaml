@@ -5,8 +5,9 @@ metadata:
   name: tower
 spec:
   title: Tower
-  description: A web page and an API on top of a Postgres database that a small worker keeps filling.
+  description: "A web page and an API on top of a Postgres database that a small worker keeps filling."
   icon: tower
+  category: Data and state
   tags: [web, api, database]
   components:
   - name: web

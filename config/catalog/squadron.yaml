@@ -5,8 +5,9 @@ metadata:
   name: squadron
 spec:
   title: Squadron
-  description: Three services. A gateway sends each path to the one that is responsible.
+  description: "Three services. A gateway sends each path to the one that is responsible."
   icon: squadron
+  category: Web and APIs
   tags: [web, microservices, gateway]
   components:
   - name: gateway

@@ -45,14 +45,19 @@ var (
 	postgresKind    = addonGroup.WithKind("Postgres")
 	bucketKind      = addonGroup.WithKind("Bucket")
 	queueKind       = addonGroup.WithKind("Queue")
+	tableKind       = addonGroup.WithKind("Table")
+	topicKind       = addonGroup.WithKind("Topic")
 	cloudAccessKind = addonGroup.WithKind("CloudAccess")
-	addonKinds      = []schema.GroupVersionKind{postgresKind, cloudAccessKind, bucketKind, queueKind}
+	addonKinds      = []schema.GroupVersionKind{postgresKind, cloudAccessKind, bucketKind, queueKind, tableKind, topicKind}
 
 	iamGroup = schema.GroupVersion{Group: "iam.aws.m.upbound.io", Version: providerVersion}
 
 	// The provider's resources, one object for each thing in the cloud.
 	s3BucketKind       = schema.GroupVersionKind{Group: "s3.aws.m.upbound.io", Version: providerVersion, Kind: "Bucket"}
 	sqsQueueKind       = schema.GroupVersionKind{Group: "sqs.aws.m.upbound.io", Version: providerVersion, Kind: "Queue"}
+	dynamoTableKind    = schema.GroupVersionKind{Group: "dynamodb.aws.m.upbound.io", Version: providerVersion, Kind: "Table"}
+	snsTopicKind       = schema.GroupVersionKind{Group: "sns.aws.m.upbound.io", Version: providerVersion, Kind: "Topic"}
+	snsSubscribeKind   = schema.GroupVersionKind{Group: "sns.aws.m.upbound.io", Version: providerVersion, Kind: "TopicSubscription"}
 	iamUserKind        = iamGroup.WithKind("User")
 	iamPolicyKind      = iamGroup.WithKind("Policy")
 	iamAccessKeyKind   = iamGroup.WithKind("AccessKey")
@@ -70,6 +75,9 @@ var cloudKinds = []struct {
 	{iamAccessKeyKind, "Access key"},
 	{s3BucketKind, "S3 bucket"},
 	{sqsQueueKind, "SQS queue"},
+	{dynamoTableKind, "DynamoDB table"},
+	{snsTopicKind, "SNS topic"},
+	{snsSubscribeKind, "SNS subscription"},
 }
 
 func isCloudKind(name string) bool {
@@ -87,7 +95,7 @@ type Capabilities struct {
 	Gateway bool
 	// Addons: Crossplane, with Runway's add-on APIs.
 	Addons bool
-	// Cloud: Crossplane's AWS provider, for buckets and queues.
+	// Cloud: Crossplane's AWS provider, for everything in a cloud.
 	Cloud bool
 }
 

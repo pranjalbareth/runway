@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that MockCloud and AWS get the same resources. It renders the three
+# Shows that MockCloud and AWS get the same resources. It renders the
 # cloud Compositions once for each, with Crossplane's own command line tool,
 # and compares the results. No cluster and no cloud is involved: Docker runs
 # the Composition functions, and nothing is created.
@@ -34,7 +34,7 @@ YAML
 awk -v dir="$work" '/^---$/{n++; next} {print > (dir "/composition-" n+0 ".yaml")}' config/crossplane/compositions.yaml
 
 render() { # backend region endpoint
-  for kind in Bucket Queue CloudAccess; do
+  for kind in Bucket Queue Table Topic CloudAccess; do
     name=$(tr '[:upper:]' '[:lower:]' <<<"$kind")
     cat > "$work/xr.yaml" <<YAML
 apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1
@@ -45,7 +45,8 @@ spec:
   region: $2
   cloudName: rw-demo-0123456789
   tags: {environment: demo}
-$(if [ "$kind" = CloudAccess ]; then echo "  bucket: true"; echo "  queue: true"; [ -z "$3" ] || echo "  endpointURL: $3"; fi)
+$(if [ "$kind" = CloudAccess ]; then for part in bucket queue table topic; do echo "  $part: true"; done; [ -z "$3" ] || echo "  endpointURL: $3"; fi)
+$([ "$kind" != Topic ] || printf '  toQueue: true\n  queueARN: arn:queue\n  queueURL: https://queue\n')
 YAML
     # What the cloud would have answered, so that the second half of each
     # Composition is rendered too.
@@ -60,7 +61,24 @@ kind: Queue
 metadata: {name: queue, namespace: env-demo, annotations: {crossplane.io/composition-resource-name: queue}}
 status: {atProvider: {arn: "arn:queue", url: "https://queue"}}
 YAML
-    extra=(); [ "$kind" != Queue ] || extra=(--observed-resources "$work/observed.yaml")
+    [ "$kind" != Table ] || cat > "$work/observed.yaml" <<YAML
+apiVersion: dynamodb.aws.m.upbound.io/v1beta1
+kind: Table
+metadata: {name: table, namespace: env-demo, annotations: {crossplane.io/composition-resource-name: table}}
+status: {atProvider: {arn: "arn:table"}}
+YAML
+    [ "$kind" != Topic ] || cat > "$work/observed.yaml" <<YAML
+apiVersion: sns.aws.m.upbound.io/v1beta1
+kind: Topic
+metadata: {name: topic, namespace: env-demo, annotations: {crossplane.io/composition-resource-name: topic}}
+status: {atProvider: {arn: "arn:topic"}}
+---
+apiVersion: sns.aws.m.upbound.io/v1beta1
+kind: TopicSubscription
+metadata: {name: topic, namespace: env-demo, annotations: {crossplane.io/composition-resource-name: subscription}}
+status: {atProvider: {arn: "arn:topic:1"}}
+YAML
+    extra=(); [ "$kind" = Bucket ] || [ "$kind" = CloudAccess ] || extra=(--observed-resources "$work/observed.yaml")
     crossplane render --crossplane-version="v$CROSSPLANE_VERSION" --timeout=10m "$work/xr.yaml" "$(grep -l "^  name: $name\$" "$work"/composition-*.yaml)" "$work/functions.yaml" "${extra[@]}"
   done
 }

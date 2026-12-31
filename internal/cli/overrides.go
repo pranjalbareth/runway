@@ -58,6 +58,15 @@ func (r *request) register(fs *flag.FlagSet) {
 		component(spec, name).Image = image
 		return nil
 	})
+	add("port", "COMPONENT=NUMBER, for the components of a custom template", func(spec *runwayv1alpha1.EnvironmentSpec, v string) error {
+		name, number, _ := strings.Cut(v, "=")
+		n, err := strconv.ParseInt(number, 10, 32)
+		if err != nil {
+			return fmt.Errorf("--port wants COMPONENT=NUMBER, for example web=8080")
+		}
+		component(spec, name).Port = int32(n)
+		return nil
+	})
 	add("replicas", "COMPONENT=NUMBER", func(spec *runwayv1alpha1.EnvironmentSpec, v string) error {
 		name, number, _ := strings.Cut(v, "=")
 		n, err := strconv.ParseInt(number, 10, 32)

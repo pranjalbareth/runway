@@ -74,7 +74,8 @@ const (
 	NamespacePrefix = "env-"
 )
 
-// ComponentOverride changes one component of the template.
+// ComponentOverride changes one component of the template. If the template is
+// a custom one, it is a whole component and needs an image and a port.
 type ComponentOverride struct {
 	// name of the template component to change.
 	// +required
@@ -86,6 +87,18 @@ type ComponentOverride struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=255
 	Image string `json:"image,omitempty"`
+
+	// port the program listens on. Only for components of a custom template.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port,omitempty"`
+
+	// command replaces the image's entrypoint. Only for components of a
+	// custom template.
+	// +optional
+	// +kubebuilder:validation:MaxItems=20
+	Command []string `json:"command,omitempty"`
 
 	// replicas replaces the template's number of pods.
 	// +optional
@@ -132,7 +145,8 @@ type EnvironmentSpec struct {
 	// +listType=set
 	Addons []AddonName `json:"addons,omitempty"`
 
-	// components override parts of the template, by component name.
+	// components override parts of the template, by component name. With a
+	// custom template they are all there is, and the first gets public traffic.
 	// +optional
 	// +listType=map
 	// +listMapKey=name

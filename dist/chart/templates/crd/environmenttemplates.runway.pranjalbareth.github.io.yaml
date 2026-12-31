@@ -72,6 +72,8 @@ spec:
                       - postgres
                       - bucket
                       - queue
+                      - table
+                      - topic
                       type: string
                   required:
                   - name
@@ -86,6 +88,11 @@ spec:
                   If it is on, the entry component counts as ready only once it accepts
                   connections on its port.
                 type: boolean
+              category:
+                description: category is the heading the catalog puts the template
+                  under.
+                maxLength: 40
+                type: string
               components:
                 description: components are the parts of the application.
                 items:
@@ -168,6 +175,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              custom:
+                description: |-
+                  custom lets an environment bring its own components. The ones it lists
+                  then replace those of the template, which are only a starting point.
+                type: boolean
               description:
                 description: description says in a sentence or two what the template
                   is for.

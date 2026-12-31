@@ -18,6 +18,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
 )
@@ -35,6 +36,8 @@ const (
 	PostgresName    = "postgres"
 	BucketName      = "bucket"
 	QueueName       = "queue"
+	TableName       = "table"
+	TopicName       = "topic"
 	CloudAccessName = "cloud"
 )
 
@@ -91,6 +94,23 @@ func (p *Plan) Preview(name string) []Item {
 			Item{kindSecret, QueueName, "Tells the programs its address"},
 		)
 	}
+	if p.Has(runwayv1alpha1.AddonTable) {
+		items = append(items,
+			Item{"Table", TableName, "Asks Crossplane for the table"},
+			Item{"DynamoDB table", "", "Stores items under the keys pk and sk"},
+			Item{kindSecret, TableName, "Tells the programs its name"},
+		)
+	}
+	if p.Has(runwayv1alpha1.AddonTopic) {
+		items = append(items,
+			Item{"Topic", TopicName, "Asks Crossplane for the topic"},
+			Item{"SNS topic", "", "Announces messages to whoever listens"},
+		)
+		if p.Has(runwayv1alpha1.AddonQueue) {
+			items = append(items, Item{"SNS subscription", "", "Puts every message of the topic into the queue"})
+		}
+		items = append(items, Item{kindSecret, TopicName, "Tells the programs its address"})
+	}
 	for _, c := range p.Components {
 		items = append(items,
 			Item{"Deployment", c.Name, fmt.Sprintf("Runs %s, %d at a time", c.Image, c.Replicas)},
@@ -108,5 +128,5 @@ func (p *Plan) Preview(name string) []Item {
 
 // HasCloud says whether the plan needs anything from a cloud.
 func (p *Plan) HasCloud() bool {
-	return p.Has(runwayv1alpha1.AddonBucket) || p.Has(runwayv1alpha1.AddonQueue)
+	return slices.ContainsFunc(p.Addons, func(a runwayv1alpha1.AddonName) bool { return a != runwayv1alpha1.AddonPostgres })
 }

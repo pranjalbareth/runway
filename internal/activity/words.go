@@ -76,7 +76,7 @@ func describe(ref runwayv1alpha1.ObjectReference, backend runwayv1alpha1.Backend
 		return s + ", which limits them to this environment's own resources"
 	case "Access key":
 		return s + ", the programs' key"
-	case "Postgres", "Bucket", "Queue":
+	case "Postgres", "Bucket", "Queue", "Table", "Topic":
 		return fmt.Sprintf("%s, the request to Crossplane for add-on %q", s, c[SettingAddon])
 	case "CloudAccess":
 		return s + ", the request to Crossplane for a cloud user of its own"

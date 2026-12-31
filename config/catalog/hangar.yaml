@@ -5,8 +5,9 @@ metadata:
   name: hangar
 spec:
   title: Hangar
-  description: A web page, an API behind it and a Redis cache that counts the visits.
+  description: "A web page, an API behind it and a Redis cache that counts the visits."
   icon: hangar
+  category: Web and APIs
   tags: [web, api, cache]
   components:
   - name: web

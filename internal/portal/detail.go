@@ -202,7 +202,7 @@ func (s *Server) credentials(c call) error {
 	}
 	name := c.r.PathValue("secret")
 	// Only what the page offers, not any Secret somebody put there.
-	if !slices.Contains([]string{plan.PostgresName, plan.BucketName, plan.QueueName, plan.CloudAccessName}, name) {
+	if !slices.Contains([]string{plan.PostgresName, plan.BucketName, plan.QueueName, plan.TableName, plan.TopicName, plan.CloudAccessName}, name) {
 		return problem{Status: http.StatusNotFound, Message: "There is no add-on with that name."}
 	}
 	secret := &corev1.Secret{}

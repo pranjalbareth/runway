@@ -92,7 +92,59 @@ items:
               properties:
                 arn: {type: string}
                 url: {type: string}
-# One per environment that has a bucket or a queue: the user its programs log
+- apiVersion: apiextensions.crossplane.io/v2
+  kind: CompositeResourceDefinition
+  metadata:
+    name: tables.addons.runway.pranjalbareth.github.io
+  spec:
+    scope: Namespaced
+    group: addons.runway.pranjalbareth.github.io
+    names: {kind: Table, plural: tables}
+    versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec: *cloudSpec
+            status:
+              type: object
+              properties:
+                arn: {type: string}
+- apiVersion: apiextensions.crossplane.io/v2
+  kind: CompositeResourceDefinition
+  metadata:
+    name: topics.addons.runway.pranjalbareth.github.io
+  spec:
+    scope: Namespaced
+    group: addons.runway.pranjalbareth.github.io
+    names: {kind: Topic, plural: topics}
+    versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [backend, cloudName, region]
+              properties:
+                backend: *fixedBackend
+                cloudName: *fixedName
+                region: *fixedRegion
+                tags: *tags
+                toQueue: {type: boolean, description: Deliver every message to the environment's queue.}
+                queueARN: {type: string, description: That queue. Runway fills it in once the queue exists.}
+                queueURL: {type: string, description: Its address.}
+            status:
+              type: object
+              properties:
+                arn: {type: string}
+# One per environment that uses a cloud: the user its programs log
 # in as. It may use this environment's resources and nothing else.
 - apiVersion: apiextensions.crossplane.io/v2
   kind: CompositeResourceDefinition
@@ -120,4 +172,6 @@ items:
                 tags: *tags
                 bucket: {type: boolean, description: Allow the environment's bucket.}
                 queue: {type: boolean, description: Allow the environment's queues.}
+                table: {type: boolean, description: Allow the environment's table.}
+                topic: {type: boolean, description: Allow publishing to the environment's topic.}
                 endpointURL: {type: string, description: Where programs find the cloud. Empty for the real AWS.}
