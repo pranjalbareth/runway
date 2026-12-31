@@ -7,6 +7,7 @@ resources:
 - service_account.yaml
 - role.yaml
 - environment_user_role.yaml
+- environment_owner_role.yaml
 - role_binding.yaml
 - leader_election_role.yaml
 - leader_election_role_binding.yaml
@@ -23,6 +24,12 @@ resources:
 # default, aiding admins in cluster management. Those roles are
 # not used by the runway itself. You can comment the following lines
 # if you do not want those helpers be installed with your Project.
+- connections_admin_role.yaml
+- connections_editor_role.yaml
+- connections_viewer_role.yaml
+- environmentrecord_admin_role.yaml
+- environmentrecord_editor_role.yaml
+- environmentrecord_viewer_role.yaml
 - environment_admin_role.yaml
 - environment_editor_role.yaml
 - environment_viewer_role.yaml

@@ -1,18 +1,20 @@
-# More info: https://docs.docker.com/engine/reference/builder/#dockerignore-file
-# Ignore everything by default and re-include only needed files
+# Ignore everything, and let in only what the image is built from. The folders
+# are named one by one: a pattern like !**/*.go would make Docker look through
+# bin and node_modules too, which takes minutes on a slow disk.
 **
 
-# Re-include Go source files (but not *_test.go)
-# If you use Podman, re-include your source directories by name,
-# such as !cmd, !api, and !internal.
-# See https://github.com/containers/buildah/issues/6417
-!**/*.go
-**/*_test.go
-
-# Re-include Go module files
 !go.mod
 !go.sum
+!api/**
+!cmd/**
+!internal/**
+**/*_test.go
 
-# Re-include the portal's embedded pages, styles, script and fonts
-!internal/portal/templates/**
-!internal/portal/static/**
+# The web page's source. The image builds it itself.
+!web/src/**
+!web/public/**
+!web/index.html
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
+!web/vite.config.ts

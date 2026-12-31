@@ -28,3 +28,12 @@ go.work
 
 # Kubeconfig might contain secrets
 *.kubeconfig
+
+# Kubeconfig for the kind clusters this project creates
+.kube/
+
+# The web page: its packages, and the build that the Go program embeds
+web/node_modules/
+web/test-results/
+internal/portal/dist/*
+!internal/portal/dist/.gitkeep

@@ -6,5 +6,9 @@ spec:
   template: web-small
   ttl: 8h
   # owner is filled in from your login; leave it out.
-  # parameters:
-  #   image: ghcr.io/acme/api:pr-1423
+  # size: medium
+  # publicURL: true
+  # components: # change parts of the template, by component name
+  # - name: web
+  #   image: ghcr.io/acme/web:pr-1423
+  #   replicas: 2

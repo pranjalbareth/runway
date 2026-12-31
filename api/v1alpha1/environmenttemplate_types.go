@@ -22,8 +22,90 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// TemplateQuota is the total an environment built from the template may use.
-type TemplateQuota struct {
+// AddonName is a backing service an environment can ask for.
+// +kubebuilder:validation:Enum=postgres;bucket;queue
+type AddonName string
+
+const (
+	// AddonPostgres is a throwaway database that runs in the environment's namespace.
+	AddonPostgres AddonName = "postgres"
+	// AddonBucket is an S3 bucket.
+	AddonBucket AddonName = "bucket"
+	// AddonQueue is an SQS queue with a dead-letter queue.
+	AddonQueue AddonName = "queue"
+)
+
+// EnvVar is one plain environment variable. It is not a place for secrets:
+// anyone who may read the template or the Environment can read the value.
+type EnvVar struct {
+	// name of the variable.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	// +kubebuilder:validation:MaxLength=128
+	Name string `json:"name"`
+
+	// value of the variable. $(OTHER) refers to a variable an add-on provides.
+	// +optional
+	// +kubebuilder:validation:MaxLength=4096
+	Value string `json:"value,omitempty"`
+}
+
+// TemplateComponent is one part of the application. It becomes one
+// Deployment and one Service, both named after the component, so components
+// reach each other at http://<name>:<port>.
+type TemplateComponent struct {
+	// name of the component.
+	// +required
+	// +kubebuilder:validation:Pattern=`^[a-z]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=30
+	Name string `json:"name"`
+
+	// image is the default container image.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	Image string `json:"image"`
+
+	// port is the container port the Service exposes.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	Port int32 `json:"port"`
+
+	// replicas is the default number of pods. Defaults to 1.
+	// +optional
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
+	Replicas int32 `json:"replicas,omitempty"`
+
+	// command replaces the image's entrypoint.
+	// +optional
+	// +kubebuilder:validation:MaxItems=20
+	Command []string `json:"command,omitempty"`
+
+	// args replaces the image's arguments. It lets a template run a small
+	// program on a stock public image instead of publishing its own.
+	// +optional
+	// +kubebuilder:validation:MaxItems=20
+	Args []string `json:"args,omitempty"`
+
+	// env holds plain environment variables.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=30
+	Env []EnvVar `json:"env,omitempty"`
+}
+
+// TemplateSize is one choice of how much an environment may use.
+type TemplateSize struct {
+	// name of the size, for example "small".
+	// +required
+	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9-]*$`
+	// +kubebuilder:validation:MaxLength=20
+	Name string `json:"name"`
+
 	// cpu is the total CPU for the namespace, for example "1".
 	// +required
 	CPU resource.Quantity `json:"cpu"`
@@ -39,29 +121,78 @@ type TemplateQuota struct {
 	Pods int32 `json:"pods"`
 }
 
+// TemplateAddon allows one add-on in environments built from the template.
+type TemplateAddon struct {
+	// name of the add-on.
+	// +required
+	Name AddonName `json:"name"`
+
+	// always adds it to every environment. Otherwise it is only offered.
+	// +optional
+	Always bool `json:"always,omitempty"`
+}
+
 // EnvironmentTemplateSpec defines the desired state of EnvironmentTemplate
 type EnvironmentTemplateSpec struct {
-	// image is the default container image.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	Image string `json:"image"`
-
-	// port is the container port the Service exposes.
-	// +required
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port"`
-
-	// replicas is the number of pods. Defaults to 1.
+	// title is the name people see in the catalog. Defaults to the object's name.
 	// +optional
-	// +kubebuilder:default=1
+	// +kubebuilder:validation:MaxLength=60
+	Title string `json:"title,omitempty"`
+
+	// description says in a sentence or two what the template is for.
+	// +optional
+	// +kubebuilder:validation:MaxLength=500
+	Description string `json:"description,omitempty"`
+
+	// icon is the name of a catalog icon.
+	// +optional
+	// +kubebuilder:validation:MaxLength=30
+	Icon string `json:"icon,omitempty"`
+
+	// tags help people find the template.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=10
+	Tags []string `json:"tags,omitempty"`
+
+	// components are the parts of the application.
+	// +required
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=4
+	Components []TemplateComponent `json:"components"`
+
+	// entry is the component that receives public traffic. Defaults to the first.
+	// +optional
+	Entry string `json:"entry,omitempty"`
+
+	// sizes a user can choose from. The first is the default.
+	// +required
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=5
+	Sizes []TemplateSize `json:"sizes"`
+
+	// maxReplicas is the most pods one component may be raised to. Defaults to 3.
+	// +optional
+	// +kubebuilder:default=3
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=10
-	Replicas int32 `json:"replicas,omitempty"`
+	MaxReplicas int32 `json:"maxReplicas,omitempty"`
 
-	// quota caps what one environment may use.
-	// +required
-	Quota TemplateQuota `json:"quota"`
+	// allowPublicURL lets an environment ask for a public address.
+	// If it is on, the entry component counts as ready only once it accepts
+	// connections on its port.
+	// +optional
+	AllowPublicURL bool `json:"allowPublicURL,omitempty"`
+
+	// addons lists the add-ons that are allowed, and which are always included.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Addons []TemplateAddon `json:"addons,omitempty"`
 
 	// maxTTL is the longest TTL allowed when an environment is created.
 	// +required
@@ -72,9 +203,17 @@ type EnvironmentTemplateSpec struct {
 	MaxLifetime metav1.Duration `json:"maxLifetime"`
 }
 
+// EntryName is the component that receives public traffic.
+func (s *EnvironmentTemplateSpec) EntryName() string {
+	if s.Entry != "" || len(s.Components) == 0 {
+		return s.Entry
+	}
+	return s.Components[0].Name
+}
+
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,shortName=envtmpl
-// +kubebuilder:printcolumn:name="Image",type=string,JSONPath=`.spec.image`
+// +kubebuilder:printcolumn:name="Title",type=string,JSONPath=`.spec.title`
 // +kubebuilder:printcolumn:name="MaxTTL",type=string,JSONPath=`.spec.maxTTL`
 // +kubebuilder:printcolumn:name="MaxLifetime",type=string,JSONPath=`.spec.maxLifetime`
 

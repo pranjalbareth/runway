@@ -1,0 +1,11 @@
+# One node, reachable from this computer only. PORTAL_PORT, PUBLIC_PORT and
+# CONSOLE_PORT are filled in by hack/dev/up.sh.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  extraPortMappings:
+  - {listenAddress: "127.0.0.1", hostPort: ${PUBLIC_PORT}, containerPort: 30080}   # public URLs (Envoy)
+  - {listenAddress: "127.0.0.1", hostPort: ${PORTAL_PORT}, containerPort: 30090}   # the portal
+  - {listenAddress: "127.0.0.1", hostPort: ${CONSOLE_PORT}, containerPort: 30567}  # the MockCloud console
+  - {listenAddress: "127.0.0.1", hostPort: 4566, containerPort: 30566}  # the MockCloud API, which the console calls

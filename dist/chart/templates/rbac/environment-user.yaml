@@ -26,6 +26,8 @@ rules:
   - runway.pranjalbareth.github.io
   resources:
   - environmenttemplates
+  - environmentrecords
+  - connections
   verbs:
   - get
   - list

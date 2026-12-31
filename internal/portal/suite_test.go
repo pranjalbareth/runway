@@ -30,6 +30,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -116,6 +117,8 @@ var _ = BeforeSuite(func() {
 	k8sClient, err = client.New(adminCfg, client.Options{Scheme: scheme.Scheme})
 	Expect(err).NotTo(HaveOccurred())
 
+	Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: controller.DefaultSystemNamespace}})).To(Succeed())
+
 	By("running the controller and the webhooks")
 	opts := &testEnv.WebhookInstallOptions
 	mgr, err := ctrl.NewManager(adminCfg, ctrl.Options{
@@ -130,6 +133,7 @@ var _ = BeforeSuite(func() {
 	Expect((&controller.EnvironmentReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr)).To(Succeed())
 	Expect(webhookv1alpha1.SetupEnvironmentWebhookWithManager(mgr)).To(Succeed())
 	Expect(webhookv1alpha1.SetupEnvironmentTemplateWebhookWithManager(mgr)).To(Succeed())
+	Expect(webhookv1alpha1.SetupConnectionsWebhookWithManager(mgr)).To(Succeed())
 	go func() {
 		defer GinkgoRecover()
 		Expect(mgr.Start(ctx)).To(Succeed())

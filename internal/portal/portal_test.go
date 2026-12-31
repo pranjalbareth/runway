@@ -18,37 +18,39 @@ package portal
 
 import (
 	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"testing/fstest"
 	"time"
 
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	runwayv1alpha1 "github.com/pranjalbareth/runway/api/v1alpha1"
 )
 
-var nameCounter int
+const webComponent = "web"
 
-const (
-	nameField     = "name"
-	templateField = "template"
-	ttlField      = "ttl"
-)
+var nameCounter int
 
 func uniqueName(prefix string) string {
 	nameCounter++
@@ -59,8 +61,10 @@ func newTemplate(name string) *runwayv1alpha1.EnvironmentTemplate {
 	return &runwayv1alpha1.EnvironmentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: runwayv1alpha1.EnvironmentTemplateSpec{
-			Image: "nginx:1.27", Port: 80, Replicas: 1,
-			Quota:       runwayv1alpha1.TemplateQuota{CPU: resource.MustParse("1"), Memory: resource.MustParse("1Gi"), Pods: 5},
+			Components: []runwayv1alpha1.TemplateComponent{{Name: webComponent, Image: "nginx:1.27", Port: 80, Replicas: 1}},
+			Sizes: []runwayv1alpha1.TemplateSize{{
+				Name: "small", CPU: resource.MustParse("1"), Memory: resource.MustParse("1Gi"), Pods: 5,
+			}},
 			MaxTTL:      metav1.Duration{Duration: 8 * time.Hour},
 			MaxLifetime: metav1.Duration{Duration: 12 * time.Hour},
 		},
@@ -84,46 +88,70 @@ func startPortal(auth Authenticator) string {
 type browser struct {
 	base string
 	name string
+	// header is an extra request header, for the proxy tests.
+	header [2]string
 }
 
-func (b browser) do(method, path string, form url.Values, htmx bool) (int, string) {
+// send makes one request as the page's own script would, and returns the
+// status and the body.
+func (b browser) send(method, path string, body any) (int, string) {
 	GinkgoHelper()
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
-	req, err := http.NewRequest(method, b.base+path, body)
+	return b.request(method, path, body, true)
+}
+
+func (b browser) request(method, path string, body any, fromPage bool) (int, string) {
+	GinkgoHelper()
+	sent, err := json.Marshal(body)
 	Expect(err).NotTo(HaveOccurred())
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req, err := http.NewRequestWithContext(ctx, method, b.base+path, bytes.NewReader(sent))
+	Expect(err).NotTo(HaveOccurred())
+	if fromPage {
+		req.Header.Set(csrfHeader, "1")
+	}
+	if b.header[0] != "" {
+		req.Header.Set(b.header[0], b.header[1])
 	}
 	if b.name != "" {
 		req.AddCookie(&http.Cookie{Name: devCookie, Value: b.name})
 	}
-	if htmx {
-		req.Header.Set("HX-Request", "true")
-	}
-	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := noRedirect.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	Expect(err).NotTo(HaveOccurred())
 	defer func() { _ = resp.Body.Close() }()
-	out, err := io.ReadAll(resp.Body)
+	got, err := io.ReadAll(resp.Body)
 	Expect(err).NotTo(HaveOccurred())
-	return resp.StatusCode, string(out)
+	return resp.StatusCode, string(got)
 }
 
-func (b browser) page() string {
+// get reads one address into a value.
+func get[T any](b browser, path string) T {
 	GinkgoHelper()
-	code, body := b.do(http.MethodGet, "/", nil, false)
-	Expect(code).To(Equal(http.StatusOK))
-	return body
+	code, body := b.send(http.MethodGet, path, nil)
+	Expect(code).To(Equal(http.StatusOK), body)
+	var out T
+	Expect(json.Unmarshal([]byte(body), &out)).To(Succeed())
+	return out
 }
 
-func (b browser) start(name, template, ttl string) string {
+func wanted(name, template string, ttl time.Duration) request {
+	return request{Name: name, Spec: runwayv1alpha1.EnvironmentSpec{Template: template, TTL: metav1.Duration{Duration: ttl}}}
+}
+
+// start asks for an environment that the cluster has to accept.
+func (b browser) start(name, template string, ttl time.Duration) {
 	GinkgoHelper()
-	code, body := b.do(http.MethodPost, "/environments", url.Values{nameField: {name}, templateField: {template}, ttlField: {ttl}}, true)
-	Expect(code).To(Equal(http.StatusOK))
-	return body
+	code, body := b.send(http.MethodPost, "/api/environments", wanted(name, template, ttl))
+	Expect(code).To(Equal(http.StatusOK), body)
+}
+
+// mine lists the names of the environments this person sees.
+func (b browser) mine() []string {
+	GinkgoHelper()
+	envs := get[[]runwayv1alpha1.Environment](b, "/api/environments")
+	names := make([]string, 0, len(envs))
+	for _, e := range envs {
+		names = append(names, e.Name)
+	}
+	return names
 }
 
 func getEnv(name string) *runwayv1alpha1.Environment {
@@ -131,6 +159,12 @@ func getEnv(name string) *runwayv1alpha1.Environment {
 	env := &runwayv1alpha1.Environment{}
 	Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, env)).To(Succeed())
 	return env
+}
+
+func builtNamespace(name string) string {
+	GinkgoHelper()
+	Eventually(func() string { return getEnv(name).Status.Namespace }).ShouldNot(BeEmpty())
+	return getEnv(name).Status.Namespace
 }
 
 var _ = Describe("Portal", func() {
@@ -143,136 +177,366 @@ var _ = Describe("Portal", func() {
 
 	BeforeEach(func() {
 		base = startPortal(DevAuth{})
-		tmpl = uniqueName("web")
+		tmpl = uniqueName(webComponent)
 		Expect(k8sClient.Create(ctx, newTemplate(tmpl))).To(Succeed())
 		alice = browser{base: base, name: uniqueName("alice")}
 		bob = browser{base: base, name: uniqueName("bob")}
 	})
 
-	It("sends a visitor who is not signed in to the login page", func() {
-		code, _ := browser{base: base}.do(http.MethodGet, "/", nil, false)
-		Expect(code).To(Equal(http.StatusSeeOther))
-
-		code, body := browser{base: base}.do(http.MethodGet, "/login", nil, false)
+	It("tells a visitor who is not signed in to do so", func() {
+		code, body := browser{base: base}.send(http.MethodGet, "/api/session", nil)
 		Expect(code).To(Equal(http.StatusOK))
-		Expect(body).To(ContainSubstring("Who are you?"))
+		Expect(strings.TrimSpace(body)).To(Equal("null"), "asking who you are is not an error")
+		code, body = browser{base: base}.send(http.MethodGet, "/api/environments", nil)
+		Expect(code).To(Equal(http.StatusUnauthorized))
+		Expect(body).To(ContainSubstring("You are not signed in."))
 	})
 
-	It("signs in through the login form and rejects names that cannot be users", func() {
-		form := url.Values{nameField: {"Carol"}}
-		resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).
-			PostForm(base+"/login", form)
-		Expect(err).NotTo(HaveOccurred())
-		defer func() { _ = resp.Body.Close() }()
-		Expect(resp.StatusCode).To(Equal(http.StatusSeeOther))
-		Expect(resp.Header.Get("Location")).To(Equal("/"))
+	It("signs in, says who it is, signs out, and rejects names that cannot be users", func() {
+		login := func(name string) *http.Response {
+			req, err := http.NewRequest(http.MethodPost, base+"/api/login", strings.NewReader(`{"name":"`+name+`"}`))
+			Expect(err).NotTo(HaveOccurred())
+			req.Header.Set(csrfHeader, "1")
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			_ = resp.Body.Close()
+			return resp
+		}
+		resp := login("Carol")
+		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(resp.Cookies()).To(HaveLen(1))
 		Expect(resp.Cookies()[0].Value).To(Equal("carol"))
+		Expect(resp.Cookies()[0].HttpOnly).To(BeTrue())
+		Expect(get[map[string]any](browser{base: base, name: "carol"}, "/api/session")).To(And(
+			HaveKeyWithValue("user", "dev:carol"), HaveKeyWithValue("name", "carol"), HaveKeyWithValue("admin", false)))
 
-		code, _ := browser{base: base}.do(http.MethodPost, "/login", url.Values{nameField: {"system:admin"}}, false)
-		Expect(code).To(Equal(http.StatusSeeOther))
-		code, _ = browser{base: base, name: "system:admin"}.do(http.MethodGet, "/environments", nil, true)
+		Expect(login("system:admin").StatusCode).To(Equal(http.StatusBadRequest))
+		code, _ := browser{base: base, name: "system:admin"}.send(http.MethodGet, "/api/environments", nil)
 		Expect(code).To(Equal(http.StatusUnauthorized))
+		code, _ = alice.send(http.MethodPost, "/api/logout", nil)
+		Expect(code).To(Equal(http.StatusOK))
+	})
+
+	It("sends strict security headers and serves the page for every address of its own", func() {
+		resp, err := http.Get(base + "/environments/pr-1")
+		Expect(err).NotTo(HaveOccurred())
+		_ = resp.Body.Close()
+		Expect(resp.Header.Get("Content-Security-Policy")).To(And(ContainSubstring("default-src 'none'"), ContainSubstring("script-src 'self';")))
+		code, _ := alice.send(http.MethodGet, "/api/nope", nil)
+		Expect(code).To(Equal(http.StatusNotFound))
+
+		built := page(fstest.MapFS{"index.html": {Data: []byte("the page")}, "assets/a.js": {Data: []byte("script")}})
+		for path, want := range map[string]string{"/": "the page", "/environments/pr-1": "the page", "/assets/a.js": "script"} {
+			rec := httptest.NewRecorder()
+			built(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			Expect(rec.Body.String()).To(Equal(want), path)
+		}
+	})
+
+	It("shows the catalog with everything a template will create", func() {
+		var item catalogItem
+		for _, i := range get[[]catalogItem](alice, "/api/catalog") {
+			if i.Template.Name == tmpl {
+				item = i
+			}
+		}
+		Expect(item.Missing).To(BeEmpty())
+		Expect(item.YAML).To(And(ContainSubstring("kind: EnvironmentTemplate"), Not(ContainSubstring("managedFields"))))
+		kinds := make([]string, 0, len(item.Creates))
+		for _, c := range item.Creates {
+			kinds = append(kinds, c.Kind)
+		}
+		Expect(kinds).To(ContainElements("Namespace", "ResourceQuota", "NetworkPolicy", "Deployment", "Service"))
 	})
 
 	It("starts an environment owned by the signed-in user, through the real webhook", func() {
 		name := uniqueName("pr")
-		body := alice.start(name, tmpl, "2h")
-		Expect(body).To(ContainSubstring("Started " + name + "."))
-		Expect(body).To(ContainSubstring(`data-name="` + name + `"`))
+		alice.start(name, tmpl, 2*time.Hour)
 
 		env := getEnv(name)
 		Expect(env.Spec.Owner).To(Equal("dev:"+alice.name), "the webhook must see the impersonated user, not the portal")
 		Expect(env.Spec.TTL.Duration).To(Equal(2 * time.Hour))
 
-		By("showing the phase and the port-forward command once the controller has provisioned it")
-		Eventually(alice.page, 10*time.Second, 200*time.Millisecond).Should(And(
-			ContainSubstring("Provisioning"),
-			ContainSubstring("kubectl port-forward -n env-"+name+" service/"+name+" 8080:80"),
-			ContainSubstring("1 of 3 in use"),
-		))
+		By("showing what was built, with its log")
+		Eventually(func(g Gomega) {
+			d := get[detail](alice, "/api/environments/"+name)
+			g.Expect(d.Environment.Status.Phase).To(Equal(runwayv1alpha1.PhaseProvisioning))
+			g.Expect(d.Components).To(HaveLen(1))
+			g.Expect(d.Record).NotTo(BeNil())
+			g.Expect(d.Record.Spec.Entries).NotTo(BeEmpty())
+			g.Expect(d.Record.Spec.Entries[0].Message).To(ContainSubstring("dev:" + alice.name + " asked for"))
+		}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
+	})
+
+	It("ignores an owner sent by the browser", func() {
+		name := uniqueName("pr")
+		body := wanted(name, tmpl, time.Hour)
+		body.Spec.Owner = "dev:" + bob.name
+		code, _ := alice.send(http.MethodPost, "/api/environments", body)
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(getEnv(name).Spec.Owner).To(Equal("dev:" + alice.name))
+	})
+
+	It("checks a request against the cluster without creating anything", func() {
+		name := uniqueName("pr")
+		code, body := alice.send(http.MethodPost, "/api/environments?dryRun=true", wanted(name, tmpl, time.Hour))
+		Expect(code).To(Equal(http.StatusOK), body)
+		var got checked
+		Expect(json.Unmarshal([]byte(body), &got)).To(Succeed())
+		Expect(got.Environment.Spec.Owner).To(Equal("dev:" + alice.name))
+		Expect(got.Creates).To(ContainElement(HaveField("Name", "env-"+name)))
+		Expect(got.YAML).To(ContainSubstring("name: " + name))
+		Expect(alice.mine()).NotTo(ContainElement(name))
+
+		By("naming the field that is wrong")
+		wrong := wanted(name, tmpl, time.Hour)
+		wrong.Spec.Size = "huge"
+		code, body = alice.send(http.MethodPost, "/api/environments?dryRun=true", wrong)
+		Expect(code).To(Equal(http.StatusOK), "the question was answered")
+		got = checked{}
+		Expect(json.Unmarshal([]byte(body), &got)).To(Succeed())
+		Expect(got.Problem).To(HaveOccurred())
+		Expect(got.Environment).To(BeNil())
+		Expect(got.Problem.Fields).To(HaveKeyWithValue("spec.size", ContainSubstring("no such size; choose one of: small")))
+	})
+
+	It("customizes an environment without touching its lifetime", func() {
+		name := uniqueName("pr")
+		alice.start(name, tmpl, time.Hour)
+		change := request{Spec: runwayv1alpha1.EnvironmentSpec{
+			Components: []runwayv1alpha1.ComponentOverride{{Name: webComponent, Image: "nginx:1.28"}},
+		}}
+		code, body := alice.send(http.MethodPut, "/api/environments/"+name, change)
+		Expect(code).To(Equal(http.StatusOK), body)
+		Expect(getEnv(name).Spec.Components[0].Image).To(Equal("nginx:1.28"))
+		Expect(getEnv(name).Spec.TTL.Duration).To(Equal(time.Hour))
+
+		code, body = bob.send(http.MethodPut, "/api/environments/"+name, request{})
+		Expect(code).To(BeNumerically(">=", 400))
+		Expect(body).To(ContainSubstring("Only the owner"))
 	})
 
 	It("shows each user only their own environments", func() {
 		hers, his := uniqueName("hers"), uniqueName("his")
-		alice.start(hers, tmpl, "1h")
-		bob.start(his, tmpl, "1h")
+		alice.start(hers, tmpl, time.Hour)
+		bob.start(his, tmpl, time.Hour)
 
-		Expect(alice.page()).To(And(ContainSubstring(hers), Not(ContainSubstring(his))))
-		Expect(bob.page()).To(And(ContainSubstring(his), Not(ContainSubstring(hers))))
+		Expect(alice.mine()).To(ConsistOf(hers))
+		Expect(bob.mine()).To(ConsistOf(his))
 	})
 
 	It("lets only the owner extend or delete, and shows the cluster's reason otherwise", func() {
 		name := uniqueName("pr")
-		alice.start(name, tmpl, "1h")
+		alice.start(name, tmpl, time.Hour)
+		extend := func(b browser, by string) (int, string) {
+			return b.send(http.MethodPost, "/api/environments/"+name+"/extend", map[string]string{"by": by})
+		}
 
 		By("bob trying to extend alice's environment")
-		_, body := bob.do(http.MethodPost, "/environments/"+name+"/extend", url.Values{"by": {"1h"}}, true)
+		code, body := extend(bob, "1h")
+		Expect(code).NotTo(Equal(http.StatusOK))
 		Expect(body).To(ContainSubstring("Only the owner (dev:" + alice.name + ") can change or delete this environment"))
 		Expect(getEnv(name).Spec.TTL.Duration).To(Equal(time.Hour))
 
 		By("bob trying to delete it")
-		_, body = bob.do(http.MethodDelete, "/environments/"+name, nil, true)
+		code, body = bob.send(http.MethodDelete, "/api/environments/"+name, nil)
+		Expect(code).NotTo(Equal(http.StatusOK))
 		Expect(body).To(ContainSubstring("Only the owner"))
 		Expect(getEnv(name).DeletionTimestamp.IsZero()).To(BeTrue())
 
 		By("alice extending it")
-		_, body = alice.do(http.MethodPost, "/environments/"+name+"/extend", url.Values{"by": {"4h"}}, true)
-		Expect(body).To(ContainSubstring("Extended " + name + " by 4h."))
+		code, _ = extend(alice, "4h")
+		Expect(code).To(Equal(http.StatusOK))
 		Expect(getEnv(name).Spec.TTL.Duration).To(Equal(5 * time.Hour))
 
 		By("alice extending past the template's 12h lifetime")
-		_, body = alice.do(http.MethodPost, "/environments/"+name+"/extend", url.Values{"by": {"8h"}}, true)
+		_, body = extend(alice, "8h")
 		Expect(body).To(ContainSubstring("allows a total lifetime of at most 12h0m0s"))
+		_, body = extend(alice, "soon")
+		Expect(body).To(ContainSubstring("not a duration"))
 		Expect(getEnv(name).Spec.TTL.Duration).To(Equal(5 * time.Hour))
 
 		By("alice deleting it")
-		_, body = alice.do(http.MethodDelete, "/environments/"+name, nil, true)
-		Expect(body).To(ContainSubstring("Deleting " + name + "."))
+		// Deleting it before anything was built would be over too soon to see.
+		builtNamespace(name)
+		code, _ = alice.send(http.MethodDelete, "/api/environments/"+name, nil)
+		Expect(code).To(Equal(http.StatusOK))
 		Eventually(func() bool { return !getEnv(name).DeletionTimestamp.IsZero() }).Should(BeTrue())
-		Expect(alice.page()).To(ContainSubstring(`class="env ending"`))
+		Expect(getEnv(name).Annotations).To(HaveKeyWithValue(runwayv1alpha1.AnnotationDeleteRequestedBy, HaveSuffix(" dev:"+alice.name)))
 	})
 
 	It("refuses a fourth environment with the webhook's own message", func() {
 		for range MaxEnvironments {
-			Expect(alice.start(uniqueName("pr"), tmpl, "1h")).To(ContainSubstring("Started "))
+			alice.start(uniqueName("pr"), tmpl, time.Hour)
 		}
-		body := alice.start(uniqueName("pr"), tmpl, "1h")
+		code, body := alice.send(http.MethodPost, "/api/environments", wanted(uniqueName("pr"), tmpl, time.Hour))
+		Expect(code).To(BeNumerically(">=", 400))
 		Expect(body).To(ContainSubstring("already has 3 environments (limit 3); delete one first"))
-		Expect(body).To(ContainSubstring("3 of 3 in use"))
+		Expect(alice.mine()).To(HaveLen(3))
 	})
 
 	DescribeTable("turns refusals into one plain sentence",
-		func(name, template, ttl, want string) {
+		func(name, template string, ttl time.Duration, want string) {
 			if template == "" {
 				template = tmpl
 			}
-			Expect(alice.start(name, template, ttl)).To(ContainSubstring(`class="notice error" role="alert">` + want))
+			code, body := alice.send(http.MethodPost, "/api/environments", wanted(name, template, ttl))
+			Expect(code).To(BeNumerically(">=", 400))
+			Expect(body).To(HavePrefix(`{"message":"` + want))
 		},
-		Entry("bad lifetime text", "pr-good", "", "soon", "Lifetime must look like 30m, 8h or 1h30m"),
-		Entry("lifetime above the template's maximum", "pr-good", "", "9h", "Template "),
-		Entry("lifetime under a minute (CEL policy)", "pr-good", "", "30s", "Spec.ttl must be between 1m and 168h"),
-		Entry("a name with a dot (CEL policy)", "pr.1", "", "1h", "Metadata.name must be 3-40 lowercase letters"),
-		Entry("a template that does not exist", "pr-good", "nope", "1h", "Spec.template"),
+		Entry("lifetime above the template's maximum", "pr-good", "", 9*time.Hour, "Template "),
+		Entry("lifetime under a minute (CEL policy)", "pr-good", "", 30*time.Second, "Spec.ttl must be between 1m and 168h"),
+		Entry("a name with a dot (CEL policy)", "pr.1", "", time.Hour, "Metadata.name must be 3-40 lowercase letters"),
+		Entry("a template that does not exist", "pr-good", "nope", time.Hour, "Spec.template"),
 	)
+
+	It("explains a request that is not JSON, or has a lifetime that is not one", func() {
+		req, err := http.NewRequest(http.MethodPost, base+"/api/environments", strings.NewReader(`{"name":"pr-good","spec":{"ttl":"soon"}}`))
+		Expect(err).NotTo(HaveOccurred())
+		req.Header.Set(csrfHeader, "1")
+		req.AddCookie(&http.Cookie{Name: devCookie, Value: alice.name})
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		_ = resp.Body.Close()
+		Expect(resp.StatusCode).To(Equal(http.StatusBadRequest))
+	})
+
+	It("names a taken name", func() {
+		name := uniqueName("pr")
+		alice.start(name, tmpl, time.Hour)
+		code, body := bob.send(http.MethodPost, "/api/environments", wanted(name, tmpl, time.Hour))
+		Expect(code).To(Equal(http.StatusConflict))
+		Expect(body).To(ContainSubstring("is taken. Pick another."))
+	})
 
 	It("refuses state-changing requests that do not come from the page (CSRF)", func() {
 		name := uniqueName("pr")
-		code, _ := alice.do(http.MethodPost, "/environments", url.Values{nameField: {name}, templateField: {tmpl}, ttlField: {"1h"}}, false)
+		code, _ := alice.request(http.MethodPost, "/api/environments", wanted(name, tmpl, time.Hour), false)
 		Expect(code).To(Equal(http.StatusForbidden))
-		code, _ = alice.do(http.MethodDelete, "/environments/"+name, nil, false)
+		code, _ = alice.request(http.MethodDelete, "/api/environments/"+name, nil, false)
+		Expect(code).To(Equal(http.StatusForbidden))
+		code, _ = alice.request(http.MethodPost, "/api/login", nil, false)
 		Expect(code).To(Equal(http.StatusForbidden))
 	})
 
 	It("keeps no state of its own: a new portal process shows the same environments", func() {
 		name := uniqueName("pr")
-		alice.start(name, tmpl, "1h")
+		alice.start(name, tmpl, time.Hour)
 		restarted := browser{base: startPortal(DevAuth{}), name: alice.name}
-		Expect(restarted.page()).To(ContainSubstring(name))
+		Expect(restarted.mine()).To(ContainElement(name))
 	})
 
-	It("pushes an event to the browser when an environment changes", func() {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/events", nil)
+	It("lets the owner look inside, and nobody else", func() {
+		name := uniqueName("pr")
+		alice.start(name, tmpl, time.Hour)
+		ns := builtNamespace(name)
+
+		By("playing the controller manager, which fills the built-in role")
+		edit := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "edit"}}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(edit), edit)).To(Succeed())
+		edit.Rules = []rbacv1.PolicyRule{{
+			APIGroups: []string{""}, Verbs: []string{"get", "list", "watch"},
+			Resources: []string{"pods", "pods/log", "secrets", "events", "resourcequotas"},
+		}}
+		Expect(k8sClient.Update(ctx, edit)).To(Succeed())
+
+		By("playing the kubelet and Crossplane")
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: ns, Labels: map[string]string{runwayv1alpha1.LabelComponent: webComponent}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: webComponent, Image: "nginx"}}},
+		}
+		Eventually(func() error { return k8sClient.Create(ctx, pod) }, 10*time.Second, 200*time.Millisecond).Should(Succeed())
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+			Name: webComponent, RestartCount: 2, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}},
+		}}
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "bucket", Namespace: ns}, StringData: map[string]string{"BUCKET_NAME": "rw-x"},
+		})).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.Event{
+			ObjectMeta: metav1.ObjectMeta{Name: "e1", Namespace: ns}, InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "web-1", Namespace: ns},
+			Reason: "BackOff", Message: "cannot pull", Type: "Warning",
+		})).To(Succeed())
+
+		// The binding that lets her in is made by the controller.
+		Eventually(func(g Gomega) {
+			d := get[detail](alice, "/api/environments/"+name)
+			g.Expect(d.Private).To(BeEmpty())
+			g.Expect(d.Pods).To(ConsistOf(And(
+				HaveField("Component", webComponent), HaveField("Restarts", int32(2)), HaveField("Problem", "ImagePullBackOff"))))
+		}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
+		path := "/api/environments/" + name
+		Expect(get[map[string]string](alice, path+"/credentials/bucket")).To(HaveKeyWithValue("BUCKET_NAME", "rw-x"))
+		Expect(get[[]eventView](alice, path+"/events")).To(ContainElement(HaveField("Message", "cannot pull")))
+		code, _ := alice.send(http.MethodGet, path+"/credentials/something-else", nil)
+		Expect(code).To(Equal(http.StatusNotFound))
+		code, log := alice.send(http.MethodGet, path+"/logs/web-1", nil)
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(log).To(BeEmpty(), "the pod is on no node yet, so it has written nothing")
+
+		By("bob asking for the same things")
+		d := get[detail](bob, path)
+		Expect(d.Private).To(ContainSubstring("Only the owner"))
+		Expect(d.Pods).To(BeEmpty())
+		for _, private := range []string{"/credentials/bucket", "/events", "/logs/web-1"} {
+			code, _ := bob.send(http.MethodGet, path+private, nil)
+			Expect(code).To(Equal(http.StatusForbidden), private)
+		}
+	})
+
+	It("shows, filters and exports the activity of everybody, and keeps what has ended", func() {
+		name := uniqueName("pr")
+		alice.start(name, tmpl, time.Hour)
+		builtNamespace(name)
+
+		mine := "/api/activity?environment=" + name
+		Eventually(func() []line { return get[[]line](bob, mine) }).Should(ContainElement(HaveField("Object.Kind", "Namespace")))
+		Expect(get[[]line](bob, mine+"&action=Requested")).To(HaveLen(1))
+		Expect(get[[]line](bob, mine+"&user="+alice.name)).To(HaveLen(1))
+		Expect(get[[]line](bob, mine+"&to=2020-01-01")).To(BeEmpty())
+		Expect(get[[]line](bob, mine+"&from=2020-01-01")).NotTo(BeEmpty())
+		code, body := bob.send(http.MethodGet, mine+"&from=yesterday", nil)
+		Expect(code).To(Equal(http.StatusBadRequest))
+		Expect(body).To(ContainSubstring("must look like"))
+
+		_, body = bob.send(http.MethodGet, mine+"&download=csv", nil)
+		Expect(body).To(And(HavePrefix("time,environment,actor"), ContainSubstring("asked for")))
+		_, body = bob.send(http.MethodGet, mine+"&download=json", nil)
+		Expect(body).To(ContainSubstring(`"action": "Requested"`))
+		code, _ = bob.send(http.MethodGet, mine+"&download=pdf", nil)
+		Expect(code).To(Equal(http.StatusBadRequest))
+
+		var rec string
+		for _, r := range get[[]runwayv1alpha1.EnvironmentRecord](bob, "/api/records") {
+			Expect(r.Spec.Entries).To(BeEmpty(), "the list is short")
+			if r.Spec.Environment == name {
+				rec = r.Name
+			}
+		}
+		Expect(get[runwayv1alpha1.EnvironmentRecord](bob, "/api/records/"+rec).Spec.Entries).NotTo(BeEmpty())
+		code, _ = bob.send(http.MethodGet, "/api/records/"+rec+"/logs", nil)
+		Expect(code).To(BeElementOf(http.StatusOK, http.StatusForbidden), "nothing saved yet, or not his")
+	})
+
+	It("lets only an admin choose the cloud", func() {
+		conn := &runwayv1alpha1.Connections{ObjectMeta: metav1.ObjectMeta{Name: runwayv1alpha1.ConnectionsName}}
+		Expect(k8sClient.Create(ctx, conn)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, conn) })
+
+		code, _ := alice.send(http.MethodPut, "/api/connections", map[string]string{"cloudBackend": "none"})
+		Expect(code).To(Equal(http.StatusForbidden))
+		Expect(k8sClient.Create(ctx, &rbacv1.ClusterRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: bob.name}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"},
+			Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: "dev:" + bob.name}},
+		})).To(Succeed())
+		Eventually(func() any { return get[map[string]any](bob, "/api/session")["admin"] }).Should(BeTrue())
+		code, body := bob.send(http.MethodPut, "/api/connections", map[string]string{"cloudBackend": "none"})
+		Expect(code).To(Equal(http.StatusOK), body)
+		Expect(get[runwayv1alpha1.Connections](alice, "/api/connections").Spec.CloudBackend).To(Equal(runwayv1alpha1.CloudNone))
+	})
+
+	It("streams each log entry to the browser as it is written", func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/events", nil)
 		Expect(err).NotTo(HaveOccurred())
 		req.AddCookie(&http.Cookie{Name: devCookie, Value: alice.name})
 		resp, err := http.DefaultClient.Do(req)
@@ -280,42 +544,67 @@ var _ = Describe("Portal", func() {
 		defer func() { _ = resp.Body.Close() }()
 		Expect(resp.Header.Get("Content-Type")).To(Equal("text/event-stream"))
 
-		lines := make(chan string, 100)
+		lines := make(chan string, 1000)
 		go func() {
 			scanner := bufio.NewScanner(resp.Body)
+			scanner.Buffer(nil, 1<<20)
 			for scanner.Scan() {
 				lines <- scanner.Text()
 			}
 		}()
-		Eventually(lines, 5*time.Second).Should(Receive(Equal("data: resync")), "the stream opens with one catch-up event")
+		Eventually(lines, 5*time.Second).Should(Receive(Equal("event: resync")), "the stream opens with one catch-up event")
 
 		name := uniqueName("pr")
-		bob.start(name, tmpl, "1h")
-		Eventually(lines, 5*time.Second).Should(Receive(Equal("data: ADDED")))
+		bob.start(name, tmpl, time.Hour)
+		// The entries arrive in the order of the log, each of them once.
+		ids := []int64{}
+		Eventually(func(g Gomega) {
+			for {
+				select {
+				case text := <-lines:
+					var e newEntry
+					if data, ok := strings.CutPrefix(text, "data: "); ok && json.Unmarshal([]byte(data), &e) == nil && e.Environment == name {
+						ids = append(ids, e.Entry.ID)
+					}
+					continue
+				default:
+				}
+				break
+			}
+			g.Expect(len(ids)).To(BeNumerically(">", 5))
+		}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
+		for i, id := range ids {
+			Expect(id).To(Equal(int64(i + 1)))
+		}
+	})
+
+	It("ends the stream when the browser goes away", func() {
+		leaving, leave := context.WithCancel(ctx)
+		req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(leaving)
+		clients, err := NewClients(portalCfg, scheme.Scheme)
+		Expect(err).NotTo(HaveOccurred())
+		kube, err := clients.For("dev:" + alice.name)
+		Expect(err).NotTo(HaveOccurred())
+		done := make(chan error)
+		go func() {
+			done <- (&Server{Log: logr.Discard()}).events(call{w: httptest.NewRecorder(), r: req, user: "dev:" + alice.name, kube: kube})
+		}()
+		leave()
+		Eventually(done, 5*time.Second).Should(Receive(BeNil()))
 	})
 
 	Context("behind oauth2-proxy", func() {
 		It("takes the user from the proxy's header, prefixed, and refuses requests without one", func() {
 			proxied := startPortal(ProxyAuth{Headers: DefaultProxyHeaders, Prefix: "github:"})
 
-			code, _ := browser{base: proxied}.do(http.MethodGet, "/", nil, false)
-			Expect(code).To(Equal(http.StatusUnauthorized), "no header means no access, and no dev login page either")
-			code, _ = browser{base: proxied}.do(http.MethodGet, "/login", nil, false)
-			Expect(code).To(Equal(http.StatusNotFound))
+			code, _ := browser{base: proxied}.send(http.MethodGet, "/api/environments", nil)
+			Expect(code).To(Equal(http.StatusUnauthorized), "no header means no access, and no dev login either")
+			code, _ = browser{base: proxied}.send(http.MethodPost, "/api/login", map[string]string{"name": "eve"})
+			Expect(code).To(BeElementOf(http.StatusNotFound, http.StatusMethodNotAllowed))
 
 			name := uniqueName("pr")
-			req, err := http.NewRequest(http.MethodPost, proxied+"/environments",
-				strings.NewReader(url.Values{nameField: {name}, templateField: {tmpl}, ttlField: {"1h"}}.Encode()))
-			Expect(err).NotTo(HaveOccurred())
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.Header.Set("HX-Request", "true")
 			// A GitHub login that happens to match a cluster user's name.
-			req.Header.Set("X-Forwarded-User", "kubernetes-admin")
-			resp, err := http.DefaultClient.Do(req)
-			Expect(err).NotTo(HaveOccurred())
-			_ = resp.Body.Close()
-			Expect(resp.StatusCode).To(Equal(http.StatusOK))
-
+			browser{base: proxied, header: [2]string{"X-Forwarded-User", "kubernetes-admin"}}.start(name, tmpl, time.Hour)
 			Expect(getEnv(name).Spec.Owner).To(Equal("github:kubernetes-admin"),
 				"the prefix keeps a login name from ever being a cluster user")
 		})
@@ -349,7 +638,7 @@ var _ = Describe("Portal", func() {
 				ObjectMeta: metav1.ObjectMeta{Name: name},
 				Spec:       runwayv1alpha1.EnvironmentSpec{Template: tmpl, TTL: metav1.Duration{Duration: time.Hour}},
 			})).To(Succeed())
-			alice.start(uniqueName("not-danas"), tmpl, "1h")
+			alice.start(uniqueName("not-danas"), tmpl, time.Hour)
 			Eventually(func() *metav1.Time { return getEnv(name).Status.ExpiresAt }, 10*time.Second, 100*time.Millisecond).ShouldNot(BeNil())
 
 			By("list showing only the caller's environments")

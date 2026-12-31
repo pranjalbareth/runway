@@ -1,0 +1,20 @@
+# What the built-in roles do not know about: an environment's route and its
+# add-ons. Kubernetes adds these rules to "view", and so to "edit", which is
+# what the owner has in the environment's namespace. Reading only: changes go
+# through the Environment.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: environment-owner-view
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+- apiGroups: ["gateway.networking.k8s.io"]
+  resources: ["httproutes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["addons.runway.pranjalbareth.github.io"]
+  resources: ["*"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["s3.aws.m.upbound.io", "sqs.aws.m.upbound.io", "iam.aws.m.upbound.io"]
+  resources: ["*"]
+  verbs: ["get", "list", "watch"]
