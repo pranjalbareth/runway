@@ -536,7 +536,7 @@ var _ = Describe("Environment reconciler", func() {
 			Expect(k8sClient.Create(ctx, theirs)).To(Succeed())
 			res := h.reconcile(envName)
 
-			Expect(res.RequeueAfter).To(Equal(conflictRetry))
+			Expect(res.RequeueAfter).To(Equal(blockedRetry))
 			Expect(readyCondition(getEnv(envName)).Reason).To(Equal(runwayv1alpha1.ReasonObjectConflict))
 			Expect(k8sClient.Get(ctx, key, theirs)).To(Succeed())
 			Expect(theirs.OwnerReferences).To(BeEmpty())
@@ -557,6 +557,7 @@ var _ = Describe("Environment reconciler", func() {
 			Expect(readyCondition(env).Reason).To(Equal(runwayv1alpha1.ReasonNamespaceConflict))
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(foreign), foreign)).To(Succeed())
 			Expect(foreign.OwnerReferences).To(BeEmpty())
+			Expect(h.reconcile(envName).RequeueAfter).To(Equal(blockedRetry), "nothing tells us when that namespace goes away")
 
 			By("deleting the Environment and finding the foreign namespace untouched")
 			Expect(k8sClient.Delete(ctx, env)).To(Succeed())

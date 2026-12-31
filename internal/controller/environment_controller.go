@@ -60,8 +60,9 @@ const (
 	// namespaceGonePoll is the fallback for noticing that a namespace has
 	// finished terminating. The watch on owned Namespaces normally fires first.
 	namespaceGonePoll = 2 * time.Second
-	// conflictRetry is how often to look again at an object that is in the way.
-	conflictRetry = 30 * time.Second
+	// blockedRetry is how often to look again at something that is in the way
+	// or missing, and that no watch would tell us about.
+	blockedRetry = 30 * time.Second
 )
 
 // EnvironmentReconciler reconciles a Environment object
@@ -184,9 +185,11 @@ func (r *EnvironmentReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	// (including the full resync after a restart) reaches step 5 anyway.
 	log.V(1).Info("Reconciled", "phase", env.Status.Phase, "expiresAt", expiresAt)
 	wake := Remaining(env, now)
-	if readyReason(env) == runwayv1alpha1.ReasonObjectConflict {
-		// Nothing tells us when an object that is not ours goes away.
-		wake = min(conflictRetry, wake)
+	switch readyReason(env) {
+	case runwayv1alpha1.ReasonObjectConflict, runwayv1alpha1.ReasonNamespaceConflict, runwayv1alpha1.ReasonConnectionMissing:
+		// Nothing tells us when an object that is not ours goes away, or when
+		// an admin sets up a cloud.
+		wake = min(blockedRetry, wake)
 	}
 	return ctrl.Result{RequeueAfter: wake}, nil
 }
@@ -338,8 +341,10 @@ func (r *EnvironmentReconciler) finalize(ctx context.Context, env *runwayv1alpha
 	outcome, by := endedBy(env)
 	history.Ending(outcome, by, env.Spec.TTL.Duration)
 
+	// Read past the cache: one that has not heard of a new namespace yet would
+	// let the Environment go before the namespace is gone.
 	ns := &corev1.Namespace{}
-	err = r.Get(ctx, types.NamespacedName{Name: env.NamespaceName()}, ns)
+	err = r.live().Get(ctx, types.NamespacedName{Name: env.NamespaceName()}, ns)
 	if client.IgnoreNotFound(err) != nil {
 		return ctrl.Result{}, err
 	}

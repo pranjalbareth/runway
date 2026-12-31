@@ -444,6 +444,7 @@ var _ = Describe("Add-ons and public URLs", Ordered, func() {
 			env := getEnv(envName)
 			Expect(readyCondition(env).Reason).To(Equal(runwayv1alpha1.ReasonConnectionMissing))
 			Expect(readyCondition(env).Message).To(ContainSubstring(message))
+			Expect(h.reconcile(envName).RequeueAfter).To(Equal(blockedRetry), "it has to notice when the connection is there")
 			Expect(apierrors.IsNotFound(get(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))).To(BeTrue())
 		},
 		Entry("no Gateway API", Capabilities{Addons: true, Cloud: true},
