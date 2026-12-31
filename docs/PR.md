@@ -81,6 +81,9 @@ fills the gaps it met:
 - S3: what real S3 returns when encryption, lifecycle, replication, logging or
   object lock is not configured.
 
-Each has a test in the existing suite. The whole suite passes: 327 tests in 34
-files. Runway pins commit `88a5569`, so please merge without squashing, or
+It also adds the endpoints behind the console's SQS, SNS, EventBridge and
+CloudWatch pages, which answered 404 since the move to Go.
+
+Each has a test in the suite. The whole suite passes: 341 tests in 35 files.
+Runway pins commit `dd54ab8`, so please merge without squashing, or
 update `MOCKCLOUD_COMMIT` in Runway's `hack/versions.env`.

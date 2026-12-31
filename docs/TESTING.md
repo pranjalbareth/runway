@@ -20,7 +20,7 @@ hand. Output is shortened. What could not be tested is at the
 | `make test-e2e` on the final code | Pass, 10 of 10 |
 | `make render-clouds` | Pass: only the provider config and the region differ |
 | `helm lint dist/chart` | Pass |
-| MockCloud's whole suite on `crossplane-support` at `88a5569` | Pass, 327 tests in 34 files |
+| MockCloud's whole suite on `crossplane-support` at `dd54ab8` | Pass, 341 tests in 35 files |
 
 ```
 internal/activity            coverage: 93.2% of statements

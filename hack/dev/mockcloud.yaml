@@ -39,8 +39,9 @@ spec:
           requests: {cpu: 10m, memory: 32Mi}
           limits: {memory: 256Mi}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-        volumeMounts: [{name: data, mountPath: /data}]
-      volumes: [{name: data, emptyDir: {}}]
+        # Lambda unpacks each function into /tmp before it runs it.
+        volumeMounts: [{name: data, mountPath: /data}, {name: tmp, mountPath: /tmp}]
+      volumes: [{name: data, emptyDir: {}}, {name: tmp, emptyDir: {}}]
 ---
 apiVersion: v1
 kind: Service

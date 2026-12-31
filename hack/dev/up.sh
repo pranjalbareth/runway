@@ -37,13 +37,14 @@ docker build -q --provenance=false -t runway:dev . >/dev/null
 # unchanged one never restarts anything.
 RUNWAY_TAG=$(docker image inspect runway:dev --format '{{.Id}}' | cut -c8-19)
 docker tag runway:dev "runway:$RUNWAY_TAG"
-export MOCKCLOUD_TAG=${MOCKCLOUD_COMMIT:0:12}
+# Dockerfile.node, because the small image has no Node to run Lambda functions.
+export MOCKCLOUD_TAG=${MOCKCLOUD_COMMIT:0:12}-node
 if ! docker image inspect "mockcloud:$MOCKCLOUD_TAG" >/dev/null 2>&1; then
   # A checkout next to this one is used if it has the commit; otherwise GitHub.
   if git -C "${MOCKCLOUD_DIR:-../mockcloud-runway}" cat-file -e "$MOCKCLOUD_COMMIT" 2>/dev/null; then
-    git -C "${MOCKCLOUD_DIR:-../mockcloud-runway}" archive "$MOCKCLOUD_COMMIT" | docker build -q -t "mockcloud:$MOCKCLOUD_TAG" -
+    git -C "${MOCKCLOUD_DIR:-../mockcloud-runway}" archive "$MOCKCLOUD_COMMIT" | docker build -q -f Dockerfile.node -t "mockcloud:$MOCKCLOUD_TAG" -
   else
-    docker build -q -t "mockcloud:$MOCKCLOUD_TAG" "$MOCKCLOUD_REPO.git#$MOCKCLOUD_COMMIT"
+    docker build -q -f Dockerfile.node -t "mockcloud:$MOCKCLOUD_TAG" "$MOCKCLOUD_REPO.git#$MOCKCLOUD_COMMIT"
   fi
 fi
 
