@@ -343,7 +343,6 @@ aws           NotSetUp    Crossplane's AWS provider is not installed
   timing are **not tested against real AWS**.
 - **GitHub sign-in** through oauth2-proxy needs a GitHub app. The headers it
   sends are tested, the proxy itself is not.
-- **The GitHub Actions workflows** were changed but have not run yet.
 - **The 30 days** a record is kept were tested with a fake clock.
 - **Other clusters than kind**, and other browsers than Chromium.
 - **Many environments at the same time.** The laptop is too small for more than

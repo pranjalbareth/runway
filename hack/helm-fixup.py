@@ -4,7 +4,8 @@
 kubebuilder's helm/v2-alpha plugin assumes a project has exactly one
 ServiceAccount and one image. Runway has two of each (controller and portal),
 so the plugin drops the controller's ServiceAccount, templates the portal's
-as if it were the controller's, and leaves the portal image hard-coded.
+as if it were the controller's, and leaves the portal image hard-coded,
+without the pull policy.
 It also drops the controller's Role in its own namespace, because that has the
 same name as its ClusterRole. `make helm-chart` runs this right after the
 plugin to put those four right.
@@ -46,6 +47,13 @@ image = ('image: "{{ .Values.manager.image.repository | default "controller" }}'
 if "image: controller:latest" not in text and image not in text:
     sys.exit("helm-fixup: portal image line not found; the plugin's output changed")
 text = text.replace("image: controller:latest", image)
+# Without this, a "latest" tag is always pulled, even when the node has the image.
+pull = """        {{- with .Values.manager.image.pullPolicy }}
+        imagePullPolicy: {{ . }}
+        {{- end }}
+"""
+if pull not in text:
+    text = text.replace(image + "\n", image + "\n" + pull)
 sa = 'serviceAccountName: {{ include "runway.resourceName" (dict "suffix" "portal" "context" $) }}'
 text = text.replace("serviceAccountName: runway-portal", sa)
 if sa not in text:

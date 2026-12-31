@@ -43,8 +43,7 @@ Everything is in `docs/TESTING.md` with its output.
 
 - Nothing ran against real AWS. What was proved: the resources for `aws` and
   `mockcloud` differ only in the provider config and the region.
-- Sign-in through GitHub, the changed GitHub Actions workflows, and clusters
-  other than kind.
+- Sign-in through GitHub, and clusters other than kind.
 
 ### Known limits
 
