@@ -17,13 +17,13 @@ MockCloud.
   out by comparing, so a crash loses nothing and a repeat adds nothing. It is
   kept for 30 days, with the last container logs for the owner.
 - **Public URLs** through the Gateway API and Envoy Gateway.
-- **Add-ons** through Crossplane: Postgres in the cluster, S3 buckets and SQS
-  queues on MockCloud or AWS with the same Compositions. Every environment gets
+- **Add-ons** through Crossplane: Postgres in the cluster, S3 buckets, SQS
+  queues, DynamoDB tables and SNS topics on MockCloud or AWS with the same Compositions. Every environment gets
   an IAM user of its own.
 - **Connections**, checked by a real call, with the choice of the cloud.
 - **A React portal** built into the Go binary: catalog, provision, live
   activity, archive and connections. It still may do nothing but impersonate.
-- **More commands** for `kubectl runway`, `make dev-up`, six catalog templates,
+- **More commands** for `kubectl runway`, `make dev-up`, 22 catalog templates and one for your own images,
   the Helm chart, a code tour and the missing `LICENSE`.
 
 ### What was tested, and how
@@ -68,7 +68,7 @@ was chosen where the spec left it open.
 
 ## MockCloud: `crossplane-support` into `main`
 
-**Title:** Answer what Crossplane's AWS provider asks about S3, SQS and IAM
+**Title:** Answer what Crossplane's AWS provider asks about S3, SQS, DynamoDB and IAM
 
 Crossplane's AWS provider reads many more APIs than a normal program. This
 fills the gaps it met:
@@ -80,10 +80,13 @@ fills the gaps it met:
   `DeleteLoginProfile`, which deleting a user needs.
 - S3: what real S3 returns when encryption, lifecycle, replication, logging or
   object lock is not configured.
+- DynamoDB: `WarmThroughput` in `DescribeTable`, which the provider waits for.
 
 It also adds the endpoints behind the console's SQS, SNS, EventBridge and
-CloudWatch pages, which answered 404 since the move to Go.
+CloudWatch pages, which answered 404 since the move to Go. The queue page also
+lists the messages that already went through, because a worker empties a queue
+within milliseconds.
 
-Each has a test in the suite. The whole suite passes: 341 tests in 35 files.
-Runway pins commit `dd54ab8`, so please merge without squashing, or
+Each has a test in the suite. The whole suite passes: 342 tests in 35 files.
+Runway pins commit `656c009`, so please merge without squashing, or
 update `MOCKCLOUD_COMMIT` in Runway's `hack/versions.env`.

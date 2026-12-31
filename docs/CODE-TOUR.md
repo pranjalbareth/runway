@@ -266,14 +266,14 @@ MockCloud is the same path that runs against AWS. The backend is written on the
 object once and the API refuses to change it, so an admin who switches the
 cloud cannot orphan what exists.
 
-**What breaks without it.** Buckets and queues. Everything else works without
+**What breaks without it.** Databases, buckets, queues, tables and topics. Everything else works without
 Crossplane, and a test runs the manager without it.
 
 **Questions**
 
 - *Where do the passwords live?* Postgres: made once with `crypto/rand`, in a
   Secret in the namespace. Cloud: each environment gets an IAM user that may
-  only use its own bucket and queue. The provider's own key never reaches a
+  only use what is its own. The provider's own key never reaches a
   workload.
 - *Why must the Postgres Service be called `postgres`?* `POSTGRES_HOST` says
   so. Crossplane would generate a name otherwise.
