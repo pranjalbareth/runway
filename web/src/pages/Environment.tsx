@@ -33,11 +33,14 @@ export function EnvironmentPage({ name, session }: { name: string; session: Sess
   return (
     <Page title={name}
       lead={<><Badge text={phase} /> {person(env.spec.owner)}&apos;s {env.spec.template}, <TimeLeft until={env.status?.expiresAt} /></>}
-      actions={mine && !ending && (
+      actions={!ending && (mine || env.status?.externalURL) && (
         <>
+          {env.status?.externalURL && <a className="button primary" href={env.status.externalURL} target="_blank" rel="noreferrer">Open it</a>}
+          {mine && <>
           <Extend busy={busy} onExtend={(by) => { act(api(`environments/${name}/extend`, 'POST', { by })); }} />
           <button type="button" onClick={() => { go(`/environments/${name}/customize`); }}>Customize</button>
           <Sure label="Delete" question={`Delete ${name} and everything in it?`} yes="Yes, delete" busy={busy} onYes={() => { act(api(`environments/${name}`, 'DELETE')); }} />
+          </>}
         </>
       )}
       command={[`kubectl runway activity ${name} -f`, `kubectl runway describe ${name}`, `kubectl -n ${ns} get pods,services,httproutes`, `kubectl runway extend ${name} 1h`, `kubectl runway delete ${name}`]}>
@@ -60,13 +63,14 @@ export function EnvironmentPage({ name, session }: { name: string; session: Sess
             {env.status?.url && !env.status.externalURL && <pre tabIndex={0}>{`kubectl -n ${ns} port-forward service/${d.entry ?? 'web'} 8000:${d.components.find((c) => c.name === d.entry)?.port ?? 80}`}</pre>}
           </section>
           <Quota d={d} />
-          {env.status?.addons?.map((a) => (
-            <section key={a.name} className="panel">
-              <h2>{addonWords[a.name]}</h2>
-              <Facts mono={false} of={{ State: a.ready ? 'Ready' : a.message ?? 'Being created', 'Runs on': cloudWords[a.backend ?? ''] }} />
+          {env.status?.addons && env.status.addons.length > 0 && <section className="panel addons">
+            <h2>Databases and cloud services</h2>
+            {env.status.addons.map((a) => <div key={a.name}>
+              <div className="card-title"><h3>{addonWords[a.name]}</h3><Badge text={a.ready ? 'Ready' : 'Pending'} /></div>
+              <p className="muted small">{a.ready ? cloudWords[a.backend ?? ''] : a.message ?? 'Being created'}</p>
               {a.secretName && a.ready && !d.private && <Credentials env={name} secrets={a.name === 'postgres' ? [a.secretName] : [a.secretName, 'cloud']} ns={ns} />}
-            </section>
-          ))}
+            </div>)}
+          </section>}
         </div>
       </div>
       <Inside d={d} name={name} ns={ns} />

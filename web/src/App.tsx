@@ -5,7 +5,7 @@ import { api, Problem, problemText, type Connections as State, type Session } fr
 import { connect, useIsLive, useLoad, whenSignedOut } from './live.ts';
 import { Activity } from './pages/Activity.tsx';
 import { Archive, Ended } from './pages/Archive.tsx';
-import { Catalog, TemplatePage } from './pages/Catalog.tsx';
+import { Catalog } from './pages/Catalog.tsx';
 import { Connections } from './pages/Connections.tsx';
 import { EnvironmentPage } from './pages/Environment.tsx';
 import { Environments } from './pages/Environments.tsx';
@@ -100,8 +100,8 @@ function Frame({ session, onSignOut }: { session: Session; onSignOut: () => void
 function Route({ path, session, connections }: { path: string; session: Session; connections?: State }) {
   const [first, name = '', rest] = path.split('/').slice(1).map(decodeURIComponent);
   switch (first) {
-    case '': return <Catalog connections={connections} />;
-    case 'templates': return rest === 'new' ? <Provision key={name} template={name} session={session} /> : <TemplatePage name={name} connections={connections} />;
+    case '': return <Catalog />;
+    case 'templates': return <Provision key={name} template={name} session={session} connections={connections} />;
     case 'environments':
       if (!name) return <Environments session={session} />;
       return rest === 'customize' ? <Customize key={name} name={name} /> : <EnvironmentPage key={name} name={name} session={session} />;

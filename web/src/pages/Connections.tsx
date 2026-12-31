@@ -8,19 +8,22 @@ import { connectionWords, needs, person } from '../words.ts';
 const about: Record<string, { what: string; fix: string; command: string }> = {
   kubernetes: { what: 'Runs every environment.', fix: 'Look at the nodes of the cluster.', command: 'kubectl get nodes' },
   'public-urls': { what: 'Gives environments an address for browsers.', fix: 'Install Envoy Gateway and the shared gateway. For a local cluster, run make dev-up.', command: 'kubectl -n runway-system get gateway runway' },
-  crossplane: { what: 'Builds the add-ons: databases, buckets and queues.', fix: 'Install Crossplane, its functions and the AWS provider. For a local cluster, run make dev-up.', command: 'kubectl get providers,functions' },
+  crossplane: { what: 'Builds the add-ons: databases, buckets, queues, tables and topics.', fix: 'Install Crossplane, its functions and the AWS provider. For a local cluster, run make dev-up.', command: 'kubectl get providers,functions' },
   mockcloud: { what: 'Imitates AWS inside this cluster. It costs nothing, and it forgets everything when it restarts.', fix: 'Start it again. Runway then puts back what was lost.', command: 'kubectl -n mockcloud-system scale deployment mockcloud --replicas=1' },
-  aws: { what: 'Real buckets and queues in an AWS account. They cost money.', fix: 'Run make cloud-aws with credentials for the account. docs/aws.md explains each step.', command: 'make cloud-aws' },
+  aws: { what: 'Real buckets, queues, tables and topics in an AWS account. They cost money.', fix: 'Run make cloud-aws with credentials for the account. docs/aws.md explains each step.', command: 'make cloud-aws' },
 };
+const many = (c: Connection) => Object.keys(c.details ?? {}).length > 4;
 const stateWords: Record<Connection['state'], string> = { Connected: 'Connected', Offline: 'Offline', NotSetUp: 'Not set up' };
 
 export function Connections({ session, connections }: { session: Session; connections?: State }) {
   const catalog = useLoad<CatalogItem[]>('catalog', ['template']);
   const cloud = connections?.spec?.cloudBackend ?? 'mockcloud';
-  const usedBy = (name: string) => (name === 'kubernetes' ? 'all' : (catalog.data ?? []).flatMap(({ template }) => {
-    const need = needs(template, name === 'aws' ? 'aws' : 'mockcloud').find((n) => n.name === name);
-    return need ? [`${template.metadata.name}${need.always ? '' : ' (optional)'}`] : [];
-  }).join(', '));
+  const usedBy = (name: string) => {
+    if (name === 'kubernetes') return 'every template';
+    const found = (catalog.data ?? []).flatMap(({ template }) => needs(template, name === 'aws' ? 'aws' : 'mockcloud').filter((n) => n.name === name));
+    const always = found.filter((n) => n.always).length;
+    return [always && `${always} templates`, found.length > always && `optional in ${found.length - always}`].filter(Boolean).join(', ');
+  };
   const changes = [...(connections?.status?.changes ?? [])].reverse();
   return (
     <Page title="Connections" lead="What Runway builds with. Each one is checked by really using it, about three times a minute."
@@ -31,19 +34,19 @@ export function Connections({ session, connections }: { session: Session; connec
           const words = about[c.name];
           return (
             <li key={c.name} className="card">
-              <div><Badge text={stateWords[c.state]} /></div>
-              <h2>{connectionWords[c.name] ?? c.name}</h2>
+              <div className="card-title"><h2>{connectionWords[c.name] ?? c.name}</h2><Badge text={stateWords[c.state]} /></div>
               <p>{words?.what}</p>
               <Facts mono={false} of={{
-                Now: c.message, ...c.details, 'Last checked': <Ago at={c.lastChecked} />, 'Last worked': c.lastWorked && <Ago at={c.lastWorked} />, 'Needed by': usedBy(c.name) || 'no template',
+                Now: c.message, ...(many(c) ? {} : c.details), 'Last checked': <Ago at={c.lastChecked} />, 'Last worked': c.lastWorked && <Ago at={c.lastWorked} />, 'Needed by': catalog.data && (usedBy(c.name) || 'no template'),
               }} />
+              {many(c) && <details><summary>Installed packages</summary><Facts mono={false} of={c.details ?? {}} /></details>}
               {c.state !== 'Connected' && words && <div className="stack"><p><b>{c.state === 'Offline' ? 'How to fix it' : 'How to set it up'}</b><br />{words.fix}</p><pre tabIndex={0}>{words.command}</pre></div>}
             </li>
           );
         })}
       </ul>
       <section className="panel">
-        <h2>Where new buckets and queues go</h2>
+        <h2>Where new cloud resources go</h2>
         <CloudChoice cloud={cloud} admin={session.admin} />
         <p className="muted">Existing environments stay where they are.</p>
       </section>
@@ -71,12 +74,12 @@ function CloudChoice({ cloud, admin }: { cloud: string; admin: boolean }) {
   const now = clouds.find(([name]) => name === cloud)?.[1] ?? cloud;
   return (
     <>
-      <p>Now: <b>{now}</b>{cloud === 'none' && '. Templates with a bucket or a queue are switched off.'}</p>
+      <p>Now: <b>{now}</b>{cloud === 'none' && '. Templates that need a bucket, queue, table or topic are switched off.'}</p>
       <Trouble text={trouble} />
       {admin ? (
         <div className="actions">
           {clouds.filter(([name]) => name !== cloud).map(([name, word]) => (name === 'aws'
-            ? <Sure key={name} label="Use AWS" question="AWS costs money for every bucket and queue. Use it for new environments?" yes="Yes, use AWS" busy={busy} onYes={() => { choose(name); }} />
+            ? <Sure key={name} label="Use AWS" question="AWS costs money for what environments use. Use it for new environments?" yes="Yes, use AWS" busy={busy} onYes={() => { choose(name); }} />
             : <button key={name} type="button" disabled={busy} onClick={() => { choose(name); }}>{name === 'none' ? 'Switch the cloud off' : `Use ${word}`}</button>))}
         </div>
       ) : <p className="muted">Only an admin can change this.</p>}

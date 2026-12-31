@@ -41,26 +41,38 @@ test('a person provisions, watches, extends, customizes and deletes', async ({ p
   await healthy(page);
 
   await test.step('find a template', async () => {
-    await page.getByLabel('Search').fill('static');
+    await page.getByLabel('Search').fill('nothing like this');
+    await expect(page.getByText('No template matches.')).toBeVisible();
+    await page.getByLabel('Search').fill('beacon');
     await expect(page.locator('.card')).toHaveCount(1);
     await page.getByLabel('Search').fill('');
-    await page.getByRole('button', { name: 'database' }).click();
-    await expect(page.locator('.card')).toHaveCount(1);
-    await page.getByRole('button', { name: 'database' }).click();
+    const uses = page.getByRole('group', { name: 'Uses' });
+    await uses.getByRole('button', { name: 'Postgres' }).click();
+    await expect(page.locator('.card', { hasText: 'Tower' })).toBeVisible();
+    await expect(page.locator('.card', { hasText: 'Beacon' })).toHaveCount(0);
+    await uses.getByRole('button', { name: 'Postgres' }).click();
+    // The filters are below the search, not next to it.
+    const [search, pills] = [await page.getByLabel('Search').boundingBox(), await uses.boundingBox()];
+    expect(pills?.y).toBeGreaterThan((search?.y ?? 0) + (search?.height ?? 0));
     await page.getByRole('link', { name: 'Beacon' }).click();
-    await expect(page.getByRole('heading', { name: 'What Runway will create' })).toBeVisible();
+  });
+
+  await test.step('find a form that is complete already', async () => {
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue(/^beacon-[a-z0-9]{4}$/);
+    await expect(page.getByLabel(/^Public URL/)).toBeChecked();
+    await expect(page.getByText('The cluster accepts this.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create it' })).toBeEnabled();
+    await page.getByText(/^What Runway will create/).click();
     await expect(page.locator('.creates')).toContainText('NetworkPolicy');
     await healthy(page);
   });
 
-  await test.step('fill in the form', async () => {
-    await page.getByRole('link', { name: 'Provision' }).click();
+  await test.step('change it', async () => {
     await page.getByLabel('Name', { exact: true }).fill('Not A Name');
     await expect(page.locator('#name-wrong')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Create it' })).toBeDisabled();
     await page.getByLabel('Name', { exact: true }).fill(name);
     await page.getByLabel('How long').fill('1');
-    await page.getByLabel(/^Public URL/).check();
     await expect(page.getByText('The cluster accepts this.')).toBeVisible();
     await expect(page.locator('.creates')).toContainText('HTTPRoute');
     await healthy(page);
@@ -123,6 +135,38 @@ test('a person provisions, watches, extends, customizes and deletes', async ({ p
   });
 });
 
+test('a person builds an environment of their own parts', async ({ page }, info) => {
+  const user = `pw-own-${info.project.name}`;
+  const name = `${user}-${Date.now().toString(36).slice(-5)}`;
+  await signIn(page, user);
+  await page.getByRole('link', { name: 'Build your own' }).first().click();
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByRole('button', { name: '+ Redis cache' }).click();
+  await expect(page.getByText('The others find it at cache:6379')).toBeVisible();
+  await page.getByRole('button', { name: '+ Your own image' }).click();
+  await page.locator('#image-2').fill('not an image');
+  await expect(page.getByRole('button', { name: 'Create it' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Remove app' }).click();
+  await page.getByLabel(/^DynamoDB table/).check();
+  await expect(page.locator('.diagram')).toContainText('DynamoDB table');
+  await expect(page.getByText('The cluster accepts this.')).toBeVisible();
+  await healthy(page);
+  await page.screenshot({ path: `test-results/custom-${info.project.name}.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Create it' }).click();
+  try {
+    const log = page.getByRole('region', { name: 'Log entries' });
+    await expect(log).toContainText('Created Deployment "cache"', { timeout: 120_000 });
+    await expect(log).toContainText('DynamoDB table');
+    await expect(log).toContainText('Everything is up after', { timeout: 120_000 });
+    await expect(page.getByRole('link', { name: 'Open it' })).toBeVisible();
+  } finally {
+    await page.getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'Yes, delete' }).click();
+    await expect(page.getByText(`${name} is gone.`)).toBeVisible({ timeout: 120_000 });
+    complaints = complaints.filter((c) => !c.includes('404'));
+  }
+});
+
 test('an admin switches the cloud off, and templates that need it say so', async ({ page }) => {
   await signIn(page, 'admin');
   await page.getByRole('link', { name: /Connections/ }).click();
@@ -135,7 +179,8 @@ test('an admin switches the cloud off, and templates that need it say so', async
     const cargo = page.locator('.card', { hasText: 'Cargo' });
     await expect(cargo).toContainText('An admin has switched the cloud off');
     await cargo.getByRole('link').click();
-    await expect(page.getByRole('button', { name: 'Provision' })).toBeDisabled();
+    await expect(page.getByText('Not available now.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create it' })).toBeDisabled();
   } finally {
     await page.goto('/connections');
     await page.getByRole('button', { name: 'Use MockCloud' }).click();

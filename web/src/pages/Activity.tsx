@@ -18,7 +18,7 @@ export function Activity() {
     <Page title="Activity" lead="Everything Runway did, for whom and why, across all environments. Open a line to see its settings and how long it took."
       actions={<><a className="button" href={`/api/activity?${query}&download=csv`}>Export CSV</a><a className="button" href={`/api/activity?${query}&download=json`}>Export JSON</a></>}
       command={['kubectl runway activity', 'kubectl get environmentrecords']}>
-      <div className="filters">
+      <div className="panel filters">
         {text('environment', 'Environment')}
         {text('user', 'Who')}
         <div className="field">
@@ -34,7 +34,7 @@ export function Activity() {
       <Trouble text={error} />
       {!data && !error && <Loading />}
       {data?.length === 0 && <Empty><p>Nothing matches. Clear the filters, or start an environment.</p></Empty>}
-      {data && <Entries of={data} live />}
+      {data && data.length > 0 && <section className="panel" aria-label="Entries"><Entries of={data} live /></section>}
     </Page>
   );
 }

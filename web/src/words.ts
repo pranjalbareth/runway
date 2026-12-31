@@ -27,6 +27,16 @@ export const addonWords: Record<AddonName, string> = {
   postgres: 'Postgres database',
   bucket: 'S3 bucket',
   queue: 'SQS queue',
+  table: 'DynamoDB table',
+  topic: 'SNS topic',
+};
+
+export const addonAbout: Record<AddonName, string> = {
+  postgres: 'A database server of its own',
+  bucket: 'Stores files',
+  queue: 'Holds work until a program does it, with a dead-letter queue',
+  table: 'Stores items by key, with no server to look after',
+  topic: 'Announces events. A queue in the same environment gets every one',
 };
 
 export const cloudWords: Record<string, string> = { cluster: 'this cluster', mockcloud: 'MockCloud', aws: 'AWS' };
@@ -51,6 +61,13 @@ export const connectionWords: Record<string, string> = {
 export const offline = (c: Connections | undefined) =>
   (c?.status?.connections ?? []).filter((one) => one.state === 'Offline').map((one) => connectionWords[one.name] ?? one.name);
 
+/** What a template is made of, for the chips on its card. */
+export function partsOf(t: Template): string[] {
+  const parts = (t.spec.addons ?? []).filter((a) => a.always).map((a) => ({ postgres: 'Postgres', bucket: 'S3', queue: 'SQS', table: 'DynamoDB', topic: 'SNS' })[a.name]);
+  if (t.spec.components.some((c) => /(^|\/)redis[:@]/.test(c.image))) parts.push('Redis');
+  return parts;
+}
+
 // --- the form ---------------------------------------------------------------
 
 export type Form = {
@@ -60,11 +77,23 @@ export type Form = {
   size: string;
   publicURL: boolean;
   addons: AddonName[];
-  components: { name: string; image: string; replicas: string; env: string }[];
+  components: Part[];
 };
+/** The id only tells the parts of a form apart while their names change. */
+export type Part = { id: number; name: string; image: string; port: string; command: string; replicas: string; env: string };
+
+let ids = 0;
+export const newPart = (p: Partial<Part>): Part => ({ name: '', image: '', port: '8080', command: '', replicas: '1', env: '', ...p, id: ++ids });
+
+/** A free name to start with, such as "short-links-x7k2". */
+export function suggestName(t: Template): string {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const end = Array.from(crypto.getRandomValues(new Uint8Array(4)), (n) => letters[n % letters.length]).join('');
+  return `${t.spec.custom ? 'my-app' : t.metadata.name.slice(0, 35).replace(/-+$/, '')}-${end}`;
+}
 
 /** A form with the template's own values, or those of an existing environment. */
-export function newForm(t: Template, name = '', spec?: EnvironmentSpec): Form {
+export function newForm(t: Template, name: string, spec?: EnvironmentSpec, open = true): Form {
   const longest = seconds(t.spec.maxTTL);
   const hours = Math.min(8, Math.floor(longest / 3600));
   return {
@@ -72,16 +101,19 @@ export function newForm(t: Template, name = '', spec?: EnvironmentSpec): Form {
     amount: String(hours || Math.floor(longest / 60)),
     unit: hours ? 'h' : 'm',
     size: spec?.size ?? t.spec.sizes[0]?.name ?? '',
-    publicURL: spec?.publicURL ?? false,
+    publicURL: spec ? spec.publicURL ?? false : open && (t.spec.allowPublicURL ?? false),
     addons: spec?.addons ?? [],
-    components: t.spec.components.map((c) => {
+    components: (t.spec.custom && spec?.components?.length ? spec.components : t.spec.components).map((c) => {
+      const from = t.spec.components.find((one) => one.name === c.name);
       const o = spec?.components?.find((one) => one.name === c.name);
-      return {
+      return newPart({
         name: c.name,
         image: o?.image ?? c.image,
-        replicas: String(o?.replicas ?? c.replicas ?? 1),
+        port: String(o?.port ?? c.port ?? ''),
+        command: joinWords(o?.command ?? (t.spec.custom ? c.command : undefined) ?? []),
+        replicas: String(o?.replicas ?? from?.replicas ?? 1),
         env: (o?.env ?? []).map((v) => `${v.name}=${v.value ?? ''}`).join('\n'),
-      };
+      });
     }),
   };
 }
@@ -94,10 +126,25 @@ export function readEnv(text: string): EnvVar[] {
   });
 }
 
+/** Splits a command the way a shell would: quotes keep words together. */
+export function splitWords(text: string): string[] {
+  return [...text.matchAll(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)].map(([word]) => word.replace(/"([^"]*)"|'([^']*)'/g, (_, a?: string, b?: string) => a ?? b ?? ''));
+}
+export const joinWords = (words: string[]) => words.map((w) => (/^[^\s"']+$/.test(w) ? w : w.includes("'") ? `"${w}"` : `'${w}'`)).join(' ');
+
 /** Only what differs from the template, so later changes to it still arrive. */
 export function toSpec(t: Template, f: Form): EnvironmentSpec {
   const components: Override[] = [];
   for (const c of f.components) {
+    if (t.spec.custom) {
+      // Nothing to differ from: these are whole components.
+      const [command, env] = [splitWords(c.command), readEnv(c.env)];
+      components.push({
+        name: c.name.trim(), image: c.image.trim(), port: Number(c.port) || 0, replicas: Number(c.replicas) || 0,
+        ...(command.length ? { command } : {}), ...(env.length ? { env } : {}),
+      });
+      continue;
+    }
     const from = t.spec.components.find((one) => one.name === c.name);
     const o: Override = { name: c.name };
     if (c.image.trim() && c.image.trim() !== from?.image) o.image = c.image.trim();
@@ -117,6 +164,7 @@ export function toSpec(t: Template, f: Form): EnvironmentSpec {
  */
 export function componentError(fields: Record<string, string>, spec: EnvironmentSpec, component: string, input: string) {
   const at = spec.components?.findIndex((o) => o.name === component) ?? -1;
-  const path = `spec.components[${at}].${input}`;
-  return Object.entries(fields).find(([field]) => at >= 0 && field.startsWith(path))?.[1];
+  const path = `spec.components[${at}]`;
+  // A name that is there twice is reported for the component as a whole.
+  return Object.entries(fields).find(([field]) => at >= 0 && (field.startsWith(`${path}.${input}`) || (input === 'name' && field === path)))?.[1];
 }
