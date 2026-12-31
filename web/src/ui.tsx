@@ -1,6 +1,6 @@
 // The pieces that several pages share.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Entry, Item, Line, Template } from './api.ts';
+import type { AddonName, Entry, Item, Line } from './api.ts';
 import { Link } from './router.tsx';
 import { useNow } from './live.ts';
 import { addonWords, cloudWords, person, spoken } from './words.ts';
@@ -147,19 +147,16 @@ export function Creates({ items }: { items: Item[] }) {
   );
 }
 
-/** The components and add-ons of a template, and how traffic gets in. */
-export function Diagram({ t, publicURL = false }: { t: Template; publicURL?: boolean }) {
-  const entry = t.spec.entry ?? t.spec.components[0]?.name;
-  const others = t.spec.components.filter((c) => c.name !== entry);
-  const first = t.spec.components.find((c) => c.name === entry);
-  const box = (name: string, sub: string, kind: string) => <li key={name} className={`box ${kind}`}><b>{name}</b><span>{sub}</span></li>;
+/** The programs and add-ons of an environment, and how traffic gets in. The first program gets it. */
+export function Diagram({ parts, addons, publicURL }: { parts: { name: string; image: string }[]; addons: AddonName[]; publicURL: boolean }) {
+  const [first, ...others] = parts;
+  const box = (key: string, name: string, sub: string, kind: string) => <li key={key} className={`box ${kind}`}><b>{name}</b><span>{sub}</span></li>;
   return (
     <figure className="diagram">
-      <ul>{box(publicURL ? 'the internet' : 'visitors', t.spec.allowPublicURL ? 'if you want a public URL' : 'inside the cluster only', 'outside')}</ul>
-      <ul>{first && box(first.name, first.image, 'component')}</ul>
-      {others.length > 0 && <ul>{others.map((c) => box(c.name, c.image, 'component'))}</ul>}
-      {t.spec.addons?.length ? <ul>{t.spec.addons.map((a) => box(a.name, addonWords[a.name] + (a.always ? '' : ', optional'), 'addon'))}</ul> : null}
-      <figcaption>Everything after the first box lives in the environment&apos;s own private namespace.</figcaption>
+      <ul>{publicURL ? box('in', 'Your browser', 'through the public URL', 'outside') : box('in', 'Inside only', 'no public URL', 'outside')}</ul>
+      <ul>{first && box('first', first.name || 'unnamed', first.image, 'component')}</ul>
+      {others.length > 0 && <ul>{others.map((c, n) => box(String(n), c.name || 'unnamed', c.image, 'component'))}</ul>}
+      {addons.length > 0 && <ul>{addons.map((a) => box(a, a, addonWords[a], 'addon'))}</ul>}
     </figure>
   );
 }
@@ -171,6 +168,23 @@ const glyphs: Record<string, string> = {
   tower: 'M9 21l1-10h4l1 10M6 5h12l-2 6H8zM12 5V2',
   cargo: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8',
   cascade: 'M3 5h8v5h5v5h5v5M3 5v3M11 10H7M16 15h-4',
+  custom: 'M12 5v14M5 12h14M3 3h18v18H3z',
+  'rest-api': 'M8 4H6a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-2',
+  'short-links': 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+  'feature-flags': 'M5 21V4M5 4h13l-3 4 3 4H5',
+  'rate-limiter': 'M4 18a9 9 0 1 1 16 0M12 14l4-5M12 14.5v.01',
+  'login-sessions': 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21a8 8 0 0 1 16 0',
+  leaderboard: 'M4 21v-7h5v7M9 21V8h6v13M15 21v-10h5v10M3 21h18',
+  'migration-rehearsal': 'M4 6c0-4 16-4 16 0s-16 4-16 0v12c0 4 16 4 16 0V6M9 14l2 2 4-4',
+  'file-sharing': 'M6 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4M18 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4M18 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4M8 11l8-5M8 13l8 5',
+  'site-preview': 'M3 5h18v14H3zM3 9h18M6 7v.01M9 7v.01',
+  'scheduled-report': 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 3',
+  'webhook-inbox': 'M3 13l3-8h12l3 8v6H3zM3 13h5l2 3h4l2-3h5',
+  'dead-letters': 'M3 6h18v12H3zM3 6l9 7 9-7M9 21h6',
+  'csv-import': 'M4 4h16v16H4zM4 9h16M4 14h16M10 4v16',
+  'order-events': 'M4 10v4h4l7 5V5l-7 5zM19 8a6 6 0 0 1 0 8',
+  'audit-trail': 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3',
+  checkout: 'M3 4h3l2 11h10l2-8H7M9 20v.01M17 20v.01',
 };
 export const Icon = ({ name }: { name?: string }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={glyphs[name ?? ''] ?? 'M4 4h16v16H4zM4 12h16M12 4v16'} /></svg>

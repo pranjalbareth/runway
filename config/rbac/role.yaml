@@ -42,6 +42,8 @@ rules:
   - cloudaccesses
   - postgreses
   - queues
+  - tables
+  - topics
   verbs:
   - create
   - delete
@@ -76,6 +78,14 @@ rules:
   - get
   - list
   - patch
+- apiGroups:
+  - dynamodb.aws.m.upbound.io
+  resources:
+  - tables
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - events.k8s.io
   resources:
@@ -218,6 +228,15 @@ rules:
   - s3.aws.m.upbound.io
   resources:
   - buckets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - sns.aws.m.upbound.io
+  resources:
+  - topics
+  - topicsubscriptions
   verbs:
   - get
   - list

@@ -16,8 +16,7 @@ export function Environments({ session }: { session: Session }) {
           const ready = e.status?.conditions?.find((c) => c.type === 'Ready');
           return (
             <li key={e.metadata.name} className="card">
-              <div><Badge text={e.status?.phase ?? 'Pending'} /></div>
-              <h2><Link className="cover" to={`/environments/${e.metadata.name}`}>{e.metadata.name}</Link></h2>
+              <div className="card-title"><h2><Link className="cover" to={`/environments/${e.metadata.name}`}>{e.metadata.name}</Link></h2><Badge text={e.status?.phase ?? 'Pending'} /></div>
               <Facts mono={false} of={{ Template: e.spec.template, Size: e.spec.size, Time: <TimeLeft until={e.status?.expiresAt} />, Address: e.status?.externalURL }} />
               {ready?.status === 'False' && <p className="warn">{ready.message}</p>}
             </li>

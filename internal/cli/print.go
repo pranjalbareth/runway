@@ -158,6 +158,6 @@ func PrintConnections(w io.Writer, c *runwayv1alpha1.Connections, now time.Time)
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(w, "\nNew buckets and queues are created on: %s\n", c.Spec.CloudBackend)
+	_, err := fmt.Fprintf(w, "\nNew buckets, queues, tables and topics are created on: %s\n", c.Spec.CloudBackend)
 	return err
 }

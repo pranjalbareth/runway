@@ -14,7 +14,7 @@ export function Archive() {
       {!data && !error && <Loading />}
       {ended?.length === 0 && <Empty><p>Nothing has ended yet.</p></Empty>}
       {ended && ended.length > 0 && (
-        <div className="scroll" tabIndex={0} role="region" aria-label="Ended environments">
+        <div className="panel scroll" tabIndex={0} role="region" aria-label="Ended environments">
           <table>
             <thead><tr><th>Name</th><th>Template</th><th>Owner</th><th>How it ended</th><th>When</th><th>Lived</th></tr></thead>
             <tbody>

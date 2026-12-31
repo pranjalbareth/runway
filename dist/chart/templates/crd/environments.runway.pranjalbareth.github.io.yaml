@@ -71,15 +71,28 @@ spec:
                   - postgres
                   - bucket
                   - queue
+                  - table
+                  - topic
                   type: string
                 type: array
                 x-kubernetes-list-type: set
               components:
-                description: components override parts of the template, by component
-                  name.
+                description: |-
+                  components override parts of the template, by component name. With a
+                  custom template they are all there is, and the first gets public traffic.
                 items:
-                  description: ComponentOverride changes one component of the template.
+                  description: |-
+                    ComponentOverride changes one component of the template. If the template is
+                    a custom one, it is a whole component and needs an image and a port.
                   properties:
+                    command:
+                      description: |-
+                        command replaces the image's entrypoint. Only for components of a
+                        custom template.
+                      items:
+                        type: string
+                      maxItems: 20
+                      type: array
                     env:
                       description: env adds variables, or replaces template variables
                         with the same name.
@@ -115,6 +128,13 @@ spec:
                       maxLength: 30
                       minLength: 1
                       type: string
+                    port:
+                      description: port the program listens on. Only for components
+                        of a custom template.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
                     replicas:
                       description: replicas replaces the template's number of pods.
                       format: int32
@@ -181,6 +201,8 @@ spec:
                       - postgres
                       - bucket
                       - queue
+                      - table
+                      - topic
                       type: string
                     ready:
                       description: ready is true once the add-on can be used.

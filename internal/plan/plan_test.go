@@ -27,6 +27,11 @@ import (
 )
 
 const (
+	serve = "serve"
+	shop  = "shop"
+)
+
+const (
 	webComponent = "web"
 	modeVar      = "MODE"
 	largeSize    = "large"
@@ -37,7 +42,7 @@ func template() *runwayv1alpha1.EnvironmentTemplate {
 	t := &runwayv1alpha1.EnvironmentTemplate{Spec: runwayv1alpha1.EnvironmentTemplateSpec{
 		Components: []runwayv1alpha1.TemplateComponent{
 			{Name: webComponent, Image: "nginx:1.27", Port: 80, Replicas: 1, Env: []runwayv1alpha1.EnvVar{{Name: modeVar, Value: "a"}}},
-			{Name: "api", Image: "api:1", Port: 8080, Args: []string{"serve"}},
+			{Name: "api", Image: "api:1", Port: 8080, Args: []string{serve}},
 		},
 		Sizes: []runwayv1alpha1.TemplateSize{
 			{Name: "small", CPU: resource.MustParse("1"), Memory: resource.MustParse("1Gi"), Pods: 4},
@@ -50,7 +55,7 @@ func template() *runwayv1alpha1.EnvironmentTemplate {
 			{Name: runwayv1alpha1.AddonPostgres, Always: true},
 		},
 	}}
-	t.Name = "shop"
+	t.Name = shop
 	return t
 }
 
@@ -74,7 +79,7 @@ func TestResolve(t *testing.T) {
 			if !reflect.DeepEqual(p.Addons, []runwayv1alpha1.AddonName{"postgres"}) {
 				t.Errorf("addons = %v", p.Addons)
 			}
-			if p.Components[1].Replicas != 1 || p.Components[1].Args[0] != "serve" {
+			if p.Components[1].Replicas != 1 || p.Components[1].Args[0] != serve {
 				t.Errorf("api = %+v", p.Components[1])
 			}
 			if !p.Components[0].MustListen || p.Components[1].MustListen {
@@ -150,6 +155,47 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestCustomTemplate(t *testing.T) {
+	custom := template()
+	custom.Spec.Custom = true
+	two := int32(2)
+	own := []runwayv1alpha1.ComponentOverride{
+		{Name: shop, Image: "acme/shop:1", Port: 3000, Command: []string{serve}, Replicas: &two},
+		{Name: "cache", Image: "redis:8", Port: 6379},
+	}
+	p, err := Resolve(&runwayv1alpha1.Environment{Spec: runwayv1alpha1.EnvironmentSpec{Components: own, Size: largeSize}}, custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Components) != 2 || p.Entry != shop || !p.Components[0].MustListen || p.Components[1].MustListen {
+		t.Errorf("the environment's own components must replace the template's, and the first be the entry: %+v", p)
+	}
+	if c := p.Components[0]; c.Image != "acme/shop:1" || c.Port != 3000 || c.Replicas != 2 || c.Command[0] != serve || p.Components[1].Replicas != 1 {
+		t.Errorf("got %+v", p.Components)
+	}
+	if p, err = Resolve(&runwayv1alpha1.Environment{}, custom); err != nil || p.Entry != webComponent {
+		t.Errorf("without its own components it starts from the template's: %+v %v", p, err)
+	}
+
+	bad := []runwayv1alpha1.ComponentOverride{{Name: "postgres"}, {Name: "Shop", Image: "x", Port: 1}}
+	_, err = Resolve(&runwayv1alpha1.Environment{Spec: runwayv1alpha1.EnvironmentSpec{Components: bad, Size: largeSize}}, custom)
+	fields := make([]string, 0, 4)
+	for _, e := range FieldErrors(err) {
+		fields = append(fields, e.Field)
+	}
+	want := []string{"spec.components[0].name", "spec.components[0].image", "spec.components[0].port", "spec.components[1].name"}
+	if !reflect.DeepEqual(fields, want) {
+		t.Errorf("errors at %v, want %v", fields, want)
+	}
+
+	_, err = Resolve(&runwayv1alpha1.Environment{Spec: runwayv1alpha1.EnvironmentSpec{
+		Components: []runwayv1alpha1.ComponentOverride{{Name: webComponent, Port: 81, Command: []string{"sh"}}},
+	}}, template())
+	if n := len(FieldErrors(err)); n != 2 {
+		t.Errorf("an ordinary template decides port and command itself: %v", err)
+	}
+}
+
 func TestResolveReportsEveryProblemAtOnce(t *testing.T) {
 	_, err := Resolve(&runwayv1alpha1.Environment{Spec: runwayv1alpha1.EnvironmentSpec{
 		Size: "huge", Addons: []runwayv1alpha1.AddonName{"bucket"},
@@ -167,7 +213,8 @@ func TestResolveReportsEveryProblemAtOnce(t *testing.T) {
 // covers what an ordinary one does not have.
 func TestPreviewListsAddonsAndThePublicAddress(t *testing.T) {
 	env := &runwayv1alpha1.Environment{Spec: runwayv1alpha1.EnvironmentSpec{
-		PublicURL: true, Addons: []runwayv1alpha1.AddonName{runwayv1alpha1.AddonPostgres, runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue},
+		PublicURL: true, Addons: []runwayv1alpha1.AddonName{runwayv1alpha1.AddonPostgres, runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue,
+			runwayv1alpha1.AddonTable, runwayv1alpha1.AddonTopic},
 	}}
 	tmpl := template()
 	tmpl.Spec.AllowPublicURL = true
@@ -187,7 +234,8 @@ func TestPreviewListsAddonsAndThePublicAddress(t *testing.T) {
 		}
 	}
 	for kind, want := range map[string]int{
-		"Namespace": 1, "NetworkPolicy": 2, "HTTPRoute": 1, "Deployment": len(p.Components) + 1, "S3 bucket": 1, "SQS queue": 2, "IAM user": 1,
+		"Namespace": 1, "NetworkPolicy": 2, "HTTPRoute": 1, "Deployment": len(p.Components) + 1, "S3 bucket": 1, "SQS queue": 2,
+		"DynamoDB table": 1, "SNS topic": 1, "SNS subscription": 1, "IAM user": 1,
 	} {
 		if seen[kind] != want {
 			t.Errorf("%d %s, want %d", seen[kind], kind, want)

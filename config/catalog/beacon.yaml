@@ -5,8 +5,9 @@ metadata:
   name: beacon
 spec:
   title: Beacon
-  description: A web page and nothing else. Change its text with the TEXT variable.
+  description: "A web page and nothing else. Change its text with the TEXT variable."
   icon: beacon
+  category: Web and APIs
   tags: [web, static, starter]
   components:
   - name: web

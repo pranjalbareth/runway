@@ -42,16 +42,18 @@ import (
 	"github.com/pranjalbareth/runway/internal/plan"
 )
 
-// This file asks Crossplane for databases, buckets and queues, watches how
-// that goes, and makes sure they are really gone before an Environment is.
+// This file asks Crossplane for databases, buckets, queues, tables and topics,
+// watches how that goes, and makes sure they are really gone before an Environment is.
 //
 // Runway writes one small object per add-on. A Crossplane Composition
 // (config/crossplane) turns it into the real thing. Which cloud that is on is
 // one field, so MockCloud and AWS take the same path through all of this.
 
-// +kubebuilder:rbac:groups=addons.runway.pranjalbareth.github.io,resources=postgreses;buckets;queues;cloudaccesses,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=addons.runway.pranjalbareth.github.io,resources=postgreses;buckets;queues;tables;topics;cloudaccesses,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=s3.aws.m.upbound.io,resources=buckets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=sqs.aws.m.upbound.io,resources=queues,verbs=get;list;watch
+// +kubebuilder:rbac:groups=dynamodb.aws.m.upbound.io,resources=tables,verbs=get;list;watch
+// +kubebuilder:rbac:groups=sns.aws.m.upbound.io,resources=topics;topicsubscriptions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=iam.aws.m.upbound.io,resources=users;policies;accesskeys,verbs=get;list;watch
 
 const (
@@ -80,6 +82,14 @@ var addonObjects = map[runwayv1alpha1.AddonName]struct {
 	runwayv1alpha1.AddonPostgres: {postgresKind, plan.PostgresName},
 	runwayv1alpha1.AddonBucket:   {bucketKind, plan.BucketName},
 	runwayv1alpha1.AddonQueue:    {queueKind, plan.QueueName},
+	runwayv1alpha1.AddonTable:    {tableKind, plan.TableName},
+	runwayv1alpha1.AddonTopic:    {topicKind, plan.TopicName},
+}
+
+// cloudAddons are the add-ons that live in a cloud. The queue comes before
+// the topic, which needs its address.
+var cloudAddons = []runwayv1alpha1.AddonName{
+	runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue, runwayv1alpha1.AddonTable, runwayv1alpha1.AddonTopic,
 }
 
 // missingConnection names what a plan needs and this cluster does not have,
@@ -93,19 +103,19 @@ func (r *EnvironmentReconciler) missingConnection(ctx context.Context, env *runw
 	case !p.HasCloud():
 		return "", nil
 	case !r.Have.Cloud:
-		return "Buckets and queues need Crossplane's AWS provider, which is not installed in this cluster", nil
+		return "Cloud add-ons need Crossplane's AWS provider, which is not installed in this cluster", nil
 	}
 	backend, err := r.backendOf(ctx, env)
 	if err != nil {
 		return "", err
 	}
 	if backend == runwayv1alpha1.CloudNone {
-		return "Buckets and queues are switched off: an admin set the cloud to \"none\" on the Connections page", nil
+		return "Cloud add-ons are switched off: an admin set the cloud to \"none\" on the Connections page", nil
 	}
 	config := newUnstructured(providerConfigKind, "", string(backend))
 	err = r.live().Get(ctx, client.ObjectKeyFromObject(config), config)
 	if apierrors.IsNotFound(err) {
-		return fmt.Sprintf("Buckets and queues need %s, which is not set up", backendWords(backend)), nil
+		return fmt.Sprintf("Cloud add-ons need %s, which is not set up", backendWords(backend)), nil
 	}
 	return "", err
 }
@@ -115,7 +125,7 @@ func (r *EnvironmentReconciler) missingConnection(ctx context.Context, env *runw
 // what the admin chose. So changing the choice never moves, and never
 // orphans, anything that is already there.
 func (r *EnvironmentReconciler) backendOf(ctx context.Context, env *runwayv1alpha1.Environment) (runwayv1alpha1.CloudBackend, error) {
-	for _, gvk := range []schema.GroupVersionKind{cloudAccessKind, bucketKind, queueKind} {
+	for _, gvk := range []schema.GroupVersionKind{cloudAccessKind, bucketKind, queueKind, tableKind, topicKind} {
 		items, err := r.listUnstructured(ctx, gvk, env.NamespaceName())
 		if err != nil {
 			return "", err
@@ -266,7 +276,7 @@ func (r *EnvironmentReconciler) ensurePostgres(ctx context.Context, f *findings)
 	return nil
 }
 
-// ensureCloud asks for the environment's cloud user, and its bucket and queue.
+// ensureCloud asks for the environment's cloud user, and for its cloud add-ons.
 func (r *EnvironmentReconciler) ensureCloud(ctx context.Context, f *findings, p *plan.Plan, backend runwayv1alpha1.CloudBackend) error {
 	config := newUnstructured(providerConfigKind, "", string(backend))
 	if err := r.live().Get(ctx, client.ObjectKeyFromObject(config), config); err != nil {
@@ -279,7 +289,9 @@ func (r *EnvironmentReconciler) ensureCloud(ctx context.Context, f *findings, p 
 		"tags":                 cloudTags(f.env),
 	}
 	access := maps.Clone(common)
-	access["bucket"], access["queue"] = p.Has(runwayv1alpha1.AddonBucket), p.Has(runwayv1alpha1.AddonQueue)
+	for _, a := range cloudAddons {
+		access[string(a)] = p.Has(a)
+	}
 	// The provider config already knows where the cloud is. AWS has no such
 	// setting, and then programs get no address either and use the real one.
 	access["endpointURL"] = nested(config, "spec", "endpoint", "url", "static")
@@ -289,12 +301,27 @@ func (r *EnvironmentReconciler) ensureCloud(ctx context.Context, f *findings, p 
 	if err := r.ensureAddon(ctx, f, newUnstructured(cloudAccessKind, ns, plan.CloudAccessName), where, access); err != nil {
 		return err
 	}
-	for _, a := range []runwayv1alpha1.AddonName{runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue} {
+	queue := newUnstructured(queueKind, ns, plan.QueueName)
+	for _, a := range cloudAddons {
 		if !p.Has(a) {
 			continue
 		}
 		o := addonObjects[a]
-		if err := r.ensureAddon(ctx, f, newUnstructured(o.gvk, ns, o.name), where, common); err != nil {
+		u, want := newUnstructured(o.gvk, ns, o.name), common
+		switch a {
+		case runwayv1alpha1.AddonQueue:
+			u = queue // remembered for the topic
+		case runwayv1alpha1.AddonTopic:
+			want = maps.Clone(common)
+			want["toQueue"] = p.Has(runwayv1alpha1.AddonQueue)
+			arn, url := nested(queue, "status", "arn"), nested(queue, "status", "url")
+			if !p.Has(runwayv1alpha1.AddonQueue) || (arn != "" && url != "") {
+				// Not known for a moment is not the same as gone: leaving them
+				// out keeps what is there, and so keeps the subscription.
+				want["queueARN"], want["queueURL"] = arn, url
+			}
+		}
+		if err := r.ensureAddon(ctx, f, u, where, want); err != nil {
 			return err
 		}
 	}
@@ -429,9 +456,10 @@ func (r *EnvironmentReconciler) findCloudResources(ctx context.Context, f *findi
 			if problem != "" {
 				if addon != "" {
 					problems[addon] = problem
-				} else { // the user is needed by both
-					problems[runwayv1alpha1.AddonBucket] = orElse(problems[runwayv1alpha1.AddonBucket], problem)
-					problems[runwayv1alpha1.AddonQueue] = orElse(problems[runwayv1alpha1.AddonQueue], problem)
+				} else { // the user is needed by all of them
+					for _, a := range cloudAddons {
+						problems[a] = orElse(problems[a], problem)
+					}
 				}
 			}
 			made := u.GetAnnotations()[createdAnnotation]
@@ -464,6 +492,10 @@ func addonOf(gvk schema.GroupVersionKind) runwayv1alpha1.AddonName {
 		return runwayv1alpha1.AddonBucket
 	case sqsQueueKind:
 		return runwayv1alpha1.AddonQueue
+	case dynamoTableKind:
+		return runwayv1alpha1.AddonTable
+	case snsTopicKind, snsSubscribeKind:
+		return runwayv1alpha1.AddonTopic
 	}
 	return ""
 }

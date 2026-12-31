@@ -271,6 +271,10 @@ func newObject(kind string) (client.Object, bool) {
 		return newUnstructured(bucketKind, "", ""), true
 	case queueKind.Kind:
 		return newUnstructured(queueKind, "", ""), true
+	case tableKind.Kind:
+		return newUnstructured(tableKind, "", ""), true
+	case topicKind.Kind:
+		return newUnstructured(topicKind, "", ""), true
 	case cloudAccessKind.Kind:
 		return newUnstructured(cloudAccessKind, "", ""), true
 	case "Namespace":

@@ -239,6 +239,8 @@ spec:
                       - postgres
                       - bucket
                       - queue
+                      - table
+                      - topic
                       type: string
                   required:
                   - name
@@ -400,16 +402,28 @@ spec:
                       - postgres
                       - bucket
                       - queue
+                      - table
+                      - topic
                       type: string
                     type: array
                     x-kubernetes-list-type: set
                   components:
-                    description: components override parts of the template, by component
-                      name.
+                    description: |-
+                      components override parts of the template, by component name. With a
+                      custom template they are all there is, and the first gets public traffic.
                     items:
-                      description: ComponentOverride changes one component of the
-                        template.
+                      description: |-
+                        ComponentOverride changes one component of the template. If the template is
+                        a custom one, it is a whole component and needs an image and a port.
                       properties:
+                        command:
+                          description: |-
+                            command replaces the image's entrypoint. Only for components of a
+                            custom template.
+                          items:
+                            type: string
+                          maxItems: 20
+                          type: array
                         env:
                           description: env adds variables, or replaces template variables
                             with the same name.
@@ -445,6 +459,13 @@ spec:
                           maxLength: 30
                           minLength: 1
                           type: string
+                        port:
+                          description: port the program listens on. Only for components
+                            of a custom template.
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
                         replicas:
                           description: replicas replaces the template's number of
                             pods.
@@ -654,15 +675,28 @@ spec:
                   - postgres
                   - bucket
                   - queue
+                  - table
+                  - topic
                   type: string
                 type: array
                 x-kubernetes-list-type: set
               components:
-                description: components override parts of the template, by component
-                  name.
+                description: |-
+                  components override parts of the template, by component name. With a
+                  custom template they are all there is, and the first gets public traffic.
                 items:
-                  description: ComponentOverride changes one component of the template.
+                  description: |-
+                    ComponentOverride changes one component of the template. If the template is
+                    a custom one, it is a whole component and needs an image and a port.
                   properties:
+                    command:
+                      description: |-
+                        command replaces the image's entrypoint. Only for components of a
+                        custom template.
+                      items:
+                        type: string
+                      maxItems: 20
+                      type: array
                     env:
                       description: env adds variables, or replaces template variables
                         with the same name.
@@ -698,6 +732,13 @@ spec:
                       maxLength: 30
                       minLength: 1
                       type: string
+                    port:
+                      description: port the program listens on. Only for components
+                        of a custom template.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
                     replicas:
                       description: replicas replaces the template's number of pods.
                       format: int32
@@ -764,6 +805,8 @@ spec:
                       - postgres
                       - bucket
                       - queue
+                      - table
+                      - topic
                       type: string
                     ready:
                       description: ready is true once the add-on can be used.
@@ -945,6 +988,8 @@ spec:
                       - postgres
                       - bucket
                       - queue
+                      - table
+                      - topic
                       type: string
                   required:
                   - name
@@ -959,6 +1004,11 @@ spec:
                   If it is on, the entry component counts as ready only once it accepts
                   connections on its port.
                 type: boolean
+              category:
+                description: category is the heading the catalog puts the template
+                  under.
+                maxLength: 40
+                type: string
               components:
                 description: components are the parts of the application.
                 items:
@@ -1041,6 +1091,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              custom:
+                description: |-
+                  custom lets an environment bring its own components. The ones it lists
+                  then replace those of the template, which are only a starting point.
+                type: boolean
               description:
                 description: description says in a sentence or two what the template
                   is for.
@@ -1357,6 +1412,8 @@ rules:
 - apiGroups:
   - s3.aws.m.upbound.io
   - sqs.aws.m.upbound.io
+  - dynamodb.aws.m.upbound.io
+  - sns.aws.m.upbound.io
   - iam.aws.m.upbound.io
   resources:
   - '*'
@@ -1583,6 +1640,8 @@ rules:
   - cloudaccesses
   - postgreses
   - queues
+  - tables
+  - topics
   verbs:
   - create
   - delete
@@ -1617,6 +1676,14 @@ rules:
   - get
   - list
   - patch
+- apiGroups:
+  - dynamodb.aws.m.upbound.io
+  resources:
+  - tables
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - events.k8s.io
   resources:
@@ -1759,6 +1826,15 @@ rules:
   - s3.aws.m.upbound.io
   resources:
   - buckets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - sns.aws.m.upbound.io
+  resources:
+  - topics
+  - topicsubscriptions
   verbs:
   - get
   - list

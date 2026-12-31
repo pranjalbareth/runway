@@ -27,7 +27,7 @@ spec:
   endpoint:
     source: Custom
     hostnameImmutable: true
-    services: [s3, sqs, iam, sts]
+    services: [s3, sqs, dynamodb, sns, iam, sts]
     url:
       type: Static
       static: http://mockcloud.mockcloud-system.svc.cluster.local:4566

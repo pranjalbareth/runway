@@ -20,7 +20,7 @@ hand. Output is shortened. What could not be tested is at the
 | `make test-e2e` on the final code | Pass, 10 of 10 |
 | `make render-clouds` | Pass: only the provider config and the region differ |
 | `helm lint dist/chart` | Pass |
-| MockCloud's whole suite on `crossplane-support` at `88a5569` | Pass, 327 tests in 34 files |
+| MockCloud's whole suite on `crossplane-support` at `dd54ab8` | Pass, 341 tests in 35 files |
 
 ```
 internal/activity            coverage: 93.2% of statements
@@ -335,6 +335,29 @@ crossplane    NotSetUp    Crossplane, or Runway's add-ons for it, is not install
 mockcloud     NotSetUp    Crossplane's AWS provider is not installed
 aws           NotSetUp    Crossplane's AWS provider is not installed
 ```
+
+## The new templates and pages, 31 December 2026
+
+Run after the catalog grew to 23 templates and the pages were redesigned. The
+sections above are from the day before and describe the older pages.
+
+| Check | Result |
+| --- | --- |
+| Webhook tests with envtest | Pass, 28 |
+| Portal tests with envtest | Pass, 26 (1 skipped) |
+| Controller tests with envtest | 61 of 62. "provisions, follows template edits, and expires on its own" timed out while the laptop was overloaded, then passed 3 of 3 alone |
+| `tsc`, ESLint, web build, the page's 7 unit tests | Pass |
+| `go vet`, `golangci-lint` (one package at a time) | Pass, 0 issues |
+| `hack/dev/render-clouds.sh`, now with tables and topics | Pass, only the provider config, region and endpoint differ |
+| `npm run test:browser` | Pass, 8 of 8 (4 at desktop size, 4 at phone size) |
+| The 15 templates that use AWS services, their programs against a local MockCloud | Pass, 45 checks |
+| `checkout`, `leaderboard`, `migration-rehearsal`, `rate-limiter`, `cascade` and `custom` in `runway-dev` | Pass, created, used and deleted |
+
+A DynamoDB table first took 2 min 53 s to become ready. MockCloud did not report
+`WarmThroughput`, and the provider seems to wait for it. With that added it took
+19 s. The change is in MockCloud `656c009`, which `hack/versions.env` pins.
+
+`make test-e2e` was **not** repeated after these changes.
 
 ## Not tested
 

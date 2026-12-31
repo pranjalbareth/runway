@@ -161,6 +161,8 @@ func specChanges(old, now *runwayv1alpha1.EnvironmentSpec) []runwayv1alpha1.Chan
 	for _, name := range names {
 		a, b := override(old, name), override(now, name)
 		add(name+" image", or(a.Image), or(b.Image))
+		add(name+" port", portText(a.Port), portText(b.Port))
+		add(name+" command", or(strings.Join(a.Command, " ")), or(strings.Join(b.Command, " ")))
 		add(name+" replicas", count(a.Replicas), count(b.Replicas))
 		// All variables of a component share one change, so an edit cannot
 		// grow with their number.
@@ -217,6 +219,15 @@ func count(n *int32) string {
 		return defaultValue
 	}
 	return fmt.Sprint(*n)
+}
+
+// portText is empty for a component that is not there. Only the components of
+// a custom environment have a port of their own.
+func portText(port int32) string {
+	if port == 0 {
+		return defaultValue
+	}
+	return fmt.Sprint(port)
 }
 
 func yesNo(b bool) string {

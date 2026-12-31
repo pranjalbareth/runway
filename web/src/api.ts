@@ -1,7 +1,7 @@
 // The shapes the Go side sends, and the one function that asks for them.
 // They are the Kubernetes objects themselves, so the names match api/v1alpha1.
 
-export type AddonName = 'postgres' | 'bucket' | 'queue';
+export type AddonName = 'postgres' | 'bucket' | 'queue' | 'table' | 'topic';
 export type EnvVar = { name: string; value?: string };
 export type Meta = { name: string; creationTimestamp?: string };
 
@@ -11,8 +11,11 @@ export type Template = {
     title?: string;
     description?: string;
     icon?: string;
+    category?: string;
+    /** Environments bring their own components. */
+    custom?: boolean;
     tags?: string[];
-    components: { name: string; image: string; port: number; replicas?: number; env?: EnvVar[] }[];
+    components: { name: string; image: string; port: number; replicas?: number; command?: string[]; env?: EnvVar[] }[];
     entry?: string;
     sizes: { name: string; cpu: string; memory: string; pods: number }[];
     maxReplicas?: number;
@@ -26,7 +29,7 @@ export type Template = {
 export type Item = { kind: string; name: string; why: string };
 export type CatalogItem = { template: Template; creates: Item[] | null; missing?: string; yaml: string };
 
-export type Override = { name: string; image?: string; replicas?: number; env?: EnvVar[] };
+export type Override = { name: string; image?: string; port?: number; command?: string[]; replicas?: number; env?: EnvVar[] };
 export type EnvironmentSpec = {
   template: string;
   owner?: string;

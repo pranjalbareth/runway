@@ -3,7 +3,7 @@
 # of the provider config. What works against MockCloud is therefore the same
 # path that runs against AWS.
 #
-# Object names are fixed (bucket, queue, cloud, postgres). Each environment has
+# Object names are fixed (bucket, queue, table, topic, cloud, postgres). Each environment has
 # its own namespace, so they cannot clash, and people can find them.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
@@ -206,6 +206,153 @@ spec:
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
+  name: table
+spec:
+  compositeTypeRef: {apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1, kind: Table}
+  mode: Pipeline
+  pipeline:
+  - step: build
+    functionRef: {name: function-go-templating}
+    input:
+      apiVersion: gotemplating.fn.crossplane.io/v1beta1
+      kind: GoTemplate
+      source: Inline
+      inline:
+        template: |
+          {{- $xr := .observed.composite.resource }}
+          {{- $table := index (.observed.resources | default dict) "table" }}
+          # Two text keys, pk and sk, hold any data model without a change to
+          # the table. An item with a number in "expires" is removed after that
+          # time (seconds since 1970).
+          apiVersion: dynamodb.aws.m.upbound.io/v1beta1
+          kind: Table
+          metadata:
+            name: table
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: table
+              crossplane.io/external-name: {{ $xr.spec.cloudName }}
+          spec:
+            providerConfigRef: {kind: ClusterProviderConfig, name: {{ $xr.spec.backend }}}
+            forProvider:
+              region: {{ $xr.spec.region }}
+              # Paid per request: an idle table costs nothing.
+              billingMode: PAY_PER_REQUEST
+              hashKey: pk
+              rangeKey: sk
+              attribute: [{name: pk, type: S}, {name: sk, type: S}]
+              ttl: {attributeName: expires, enabled: true}
+              tags: {{ toJson ($xr.spec.tags | default dict) }}
+          {{- with $table }}{{ with .resource.status }}{{ with .atProvider }}{{ with .arn }}
+          ---
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: table
+            labels: {app.kubernetes.io/managed-by: runway}
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: secret
+              gotemplating.fn.crossplane.io/ready: "True"
+          stringData:
+            TABLE_NAME: {{ $xr.spec.cloudName }}
+          ---
+          apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1
+          kind: Table
+          status:
+            arn: {{ . }}
+          {{- end }}{{ end }}{{ end }}{{ end }}
+  - step: ready
+    functionRef: {name: function-auto-ready}
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: topic
+spec:
+  compositeTypeRef: {apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1, kind: Topic}
+  mode: Pipeline
+  pipeline:
+  - step: build
+    functionRef: {name: function-go-templating}
+    input:
+      apiVersion: gotemplating.fn.crossplane.io/v1beta1
+      kind: GoTemplate
+      source: Inline
+      inline:
+        template: |
+          {{- $xr := .observed.composite.resource }}
+          {{- $config := dict "kind" "ClusterProviderConfig" "name" $xr.spec.backend | toJson }}
+          {{- $seen := .observed.resources | default dict }}
+          {{- $arn := "" }}
+          {{- with index $seen "topic" }}{{ with .resource.status }}{{ with .atProvider }}{{ with .arn }}{{ $arn = . }}{{ end }}{{ end }}{{ end }}{{ end }}
+          {{- $delivers := not $xr.spec.toQueue }}
+          {{- with index $seen "subscription" }}{{ with .resource.status }}{{ with .atProvider }}{{ with .arn }}{{ $delivers = true }}{{ end }}{{ end }}{{ end }}{{ end }}
+          apiVersion: sns.aws.m.upbound.io/v1beta1
+          kind: Topic
+          metadata:
+            name: topic
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: topic
+              crossplane.io/external-name: {{ $xr.spec.cloudName }}
+          spec:
+            providerConfigRef: {{ $config }}
+            forProvider:
+              region: {{ $xr.spec.region }}
+              tags: {{ toJson ($xr.spec.tags | default dict) }}
+          {{- if and $arn $xr.spec.toQueue $xr.spec.queueARN $xr.spec.queueURL }}
+          ---
+          apiVersion: sqs.aws.m.upbound.io/v1beta1
+          kind: QueuePolicy
+          metadata:
+            name: topic
+            annotations: {gotemplating.fn.crossplane.io/composition-resource-name: queue-policy}
+          spec:
+            providerConfigRef: {{ $config }}
+            forProvider:
+              region: {{ $xr.spec.region }}
+              queueUrl: {{ $xr.spec.queueURL }}
+              policy: {{ dict "Version" "2012-10-17" "Statement" (list (dict "Effect" "Allow" "Principal" (dict "Service" "sns.amazonaws.com") "Action" "sqs:SendMessage" "Resource" $xr.spec.queueARN "Condition" (dict "ArnEquals" (dict "aws:SourceArn" $arn)))) | toJson | quote }}
+          ---
+          apiVersion: sns.aws.m.upbound.io/v1beta1
+          kind: TopicSubscription
+          metadata:
+            name: topic
+            annotations: {gotemplating.fn.crossplane.io/composition-resource-name: subscription}
+          spec:
+            providerConfigRef: {{ $config }}
+            forProvider:
+              region: {{ $xr.spec.region }}
+              topicArn: {{ $arn }}
+              protocol: sqs
+              endpoint: {{ $xr.spec.queueARN }}
+              # The queue gets the message itself, not wrapped in an envelope.
+              rawMessageDelivery: true
+          {{- end }}
+          {{- /* Programs start once this Secret is there. A message published
+                 before the queue listens would be lost, so it comes last. */}}
+          {{- if and $arn (or $delivers (index $seen "secret")) }}
+          ---
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: topic
+            labels: {app.kubernetes.io/managed-by: runway}
+            annotations:
+              gotemplating.fn.crossplane.io/composition-resource-name: secret
+              gotemplating.fn.crossplane.io/ready: "True"
+          stringData:
+            TOPIC_ARN: {{ $arn }}
+          ---
+          apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1
+          kind: Topic
+          status:
+            arn: {{ $arn }}
+          {{- end }}
+  - step: ready
+    functionRef: {name: function-auto-ready}
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
   name: cloudaccess
 spec:
   compositeTypeRef: {apiVersion: addons.runway.pranjalbareth.github.io/v1alpha1, kind: CloudAccess}
@@ -229,6 +376,14 @@ spec:
           {{- if $xr.spec.queue }}
           {{- $statements = append $statements (dict "Effect" "Allow" "Action" (list "sqs:SendMessage" "sqs:ReceiveMessage" "sqs:DeleteMessage" "sqs:ChangeMessageVisibility" "sqs:GetQueueAttributes")
                 "Resource" (list (printf "arn:aws:sqs:%s:*:%s" $xr.spec.region $xr.spec.cloudName) (printf "arn:aws:sqs:%s:*:%s-dead" $xr.spec.region $xr.spec.cloudName))) }}
+          {{- end }}
+          {{- if $xr.spec.table }}
+          {{- $statements = append $statements (dict "Effect" "Allow" "Action" (list "dynamodb:GetItem" "dynamodb:PutItem" "dynamodb:UpdateItem" "dynamodb:DeleteItem" "dynamodb:Query" "dynamodb:Scan" "dynamodb:DescribeTable")
+                "Resource" (list (printf "arn:aws:dynamodb:%s:*:table/%s" $xr.spec.region $xr.spec.cloudName))) }}
+          {{- end }}
+          {{- if $xr.spec.topic }}
+          {{- $statements = append $statements (dict "Effect" "Allow" "Action" (list "sns:Publish" "sns:GetTopicAttributes")
+                "Resource" (list (printf "arn:aws:sns:%s:*:%s" $xr.spec.region $xr.spec.cloudName))) }}
           {{- end }}
           apiVersion: iam.aws.m.upbound.io/v1beta1
           kind: User

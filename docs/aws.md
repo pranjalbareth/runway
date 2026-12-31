@@ -52,6 +52,27 @@ Replace `ACCOUNT` with your account number.
       "Resource": "arn:aws:sqs:*:ACCOUNT:rw-*"
     },
     {
+      "Sid": "Tables",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateTable", "dynamodb:DeleteTable", "dynamodb:DescribeTable", "dynamodb:UpdateTable",
+        "dynamodb:DescribeTimeToLive", "dynamodb:UpdateTimeToLive", "dynamodb:DescribeContinuousBackups",
+        "dynamodb:DescribeKinesisStreamingDestination", "dynamodb:DescribeContributorInsights",
+        "dynamodb:ListTagsOfResource", "dynamodb:TagResource", "dynamodb:UntagResource"
+      ],
+      "Resource": "arn:aws:dynamodb:*:ACCOUNT:table/rw-*"
+    },
+    {
+      "Sid": "Topics",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes",
+        "sns:Subscribe", "sns:Unsubscribe", "sns:GetSubscriptionAttributes", "sns:SetSubscriptionAttributes",
+        "sns:ListTagsForResource", "sns:TagResource", "sns:UntagResource"
+      ],
+      "Resource": "arn:aws:sns:*:ACCOUNT:rw-*"
+    },
+    {
       "Sid": "EnvironmentUsers",
       "Effect": "Allow",
       "Action": [
@@ -141,6 +162,8 @@ Everything Runway creates carries the tag `managed-by=runway`, and its name star
 ```
 aws s3 ls | grep rw-
 aws sqs list-queues --queue-name-prefix rw-
+aws dynamodb list-tables --query "TableNames[?starts_with(@, 'rw-')]"
+aws sns list-topics --query "Topics[?contains(TopicArn, ':rw-')]"
 aws iam list-users --path-prefix /runway/
 aws iam list-policies --scope Local --path-prefix /runway/
 ```
@@ -149,7 +172,7 @@ aws iam list-policies --scope Local --path-prefix /runway/
 
 1. Switch the cloud back to `mockcloud`.
 2. Delete every environment that uses AWS and wait until it is gone.
-   `kubectl get buckets.s3.aws.m.upbound.io,queues.sqs.aws.m.upbound.io -A` must
+   `kubectl get buckets.s3.aws.m.upbound.io,queues.sqs.aws.m.upbound.io,tables.dynamodb.aws.m.upbound.io,topics.sns.aws.m.upbound.io -A` must
    show none that uses the provider config `aws`.
 3. `kubectl delete clusterproviderconfig.aws.m.upbound.io aws`
 4. `kubectl -n crossplane-system delete secret runway-aws`

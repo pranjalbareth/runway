@@ -513,10 +513,10 @@ func (a *App) archive(ctx context.Context, fs *flag.FlagSet, args []string) erro
 }
 
 // connections shows what Runway depends on. With --cloud it chooses where the
-// buckets and queues of new environments are created. RBAC allows that only
+// buckets, queues, tables and topics of new environments are created. RBAC allows that only
 // to admins.
 func (a *App) connections(ctx context.Context, fs *flag.FlagSet, args []string) error {
-	cloud := fs.String("cloud", "", "where new buckets and queues are created")
+	cloud := fs.String("cloud", "", "where new buckets, queues, tables and topics are created")
 	if _, err := a.parse(fs, args, 0, 0, "connections [--cloud mockcloud|aws|none]"); err != nil {
 		return err
 	}
@@ -532,7 +532,7 @@ func (a *App) connections(ctx context.Context, fs *flag.FlagSet, args []string) 
 	if err := a.kube.Patch(ctx, c, patch); err != nil {
 		return err
 	}
-	a.say("New environments use %s for buckets and queues. Existing ones stay where they are.", *cloud)
+	a.say("New environments use %s for buckets, queues, tables and topics. Existing ones stay where they are.", *cloud)
 	if c.Spec.CloudBackend == runwayv1alpha1.CloudAWS {
 		a.say("AWS costs money.")
 	}

@@ -1,5 +1,5 @@
 # What Runway needs from Crossplane. The versions are filled in from
-# hack/versions.env. Only the S3, SQS and IAM parts of the AWS provider are
+# hack/versions.env. Only the S3, SQS, DynamoDB, SNS and IAM parts of the AWS provider are
 # installed, and of those only the resource kinds listed here are switched on:
 # each one costs memory in the API server.
 apiVersion: apiextensions.crossplane.io/v1alpha1
@@ -10,6 +10,10 @@ spec:
   activate:
   - buckets.s3.aws.m.upbound.io
   - queues.sqs.aws.m.upbound.io
+  - queuepolicies.sqs.aws.m.upbound.io
+  - tables.dynamodb.aws.m.upbound.io
+  - topics.sns.aws.m.upbound.io
+  - topicsubscriptions.sns.aws.m.upbound.io
   - users.iam.aws.m.upbound.io
   - userpolicyattachments.iam.aws.m.upbound.io
   - accesskeys.iam.aws.m.upbound.io
@@ -36,9 +40,9 @@ spec:
             # Set below what the program needs, it only collects garbage.
             - {name: GOGC, value: "50"}
 ---
-# The other three depend on this one. Its APIs are needed, but its program
+# The others depend on this one. Its APIs are needed, but its program
 # only stops a provider config from being deleted while something uses it. Each
-# of these programs is a 1 GB file, and a laptop notices the fourth. So it is
+# of these programs is a 1 GB file that takes about 470 MB of memory. So it is
 # off here, and `make cloud-aws` turns it on: with real AWS that protection
 # matters.
 apiVersion: pkg.crossplane.io/v1beta1
@@ -74,6 +78,22 @@ metadata:
   name: provider-aws-sqs
 spec:
   package: xpkg.crossplane.io/crossplane-contrib/provider-aws-sqs:${PROVIDER_AWS_VERSION}
+  runtimeConfigRef: {name: runway-provider}
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-dynamodb
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-dynamodb:${PROVIDER_AWS_VERSION}
+  runtimeConfigRef: {name: runway-provider}
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-sns
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-sns:${PROVIDER_AWS_VERSION}
   runtimeConfigRef: {name: runway-provider}
 ---
 apiVersion: pkg.crossplane.io/v1

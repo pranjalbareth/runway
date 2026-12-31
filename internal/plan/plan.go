@@ -24,6 +24,7 @@ package plan
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -64,6 +65,7 @@ type Plan struct {
 // addonOrder is also the list of add-ons that exist.
 var addonOrder = []runwayv1alpha1.AddonName{
 	runwayv1alpha1.AddonPostgres, runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue,
+	runwayv1alpha1.AddonTable, runwayv1alpha1.AddonTopic,
 }
 
 // addonPods is how many pods an add-on runs in the environment's own
@@ -82,6 +84,10 @@ func AddonEnv(addon runwayv1alpha1.AddonName) []string {
 		return append([]string{"BUCKET_NAME"}, aws...)
 	case runwayv1alpha1.AddonQueue:
 		return append([]string{"QUEUE_URL"}, aws...)
+	case runwayv1alpha1.AddonTable:
+		return append([]string{"TABLE_NAME"}, aws...)
+	case runwayv1alpha1.AddonTopic:
+		return append([]string{"TOPIC_ARN"}, aws...)
 	}
 	return nil
 }
@@ -139,6 +145,9 @@ func Resolve(env *runwayv1alpha1.Environment, tmpl *runwayv1alpha1.EnvironmentTe
 	components, componentErrs := mergeComponents(env, tmpl, p, spec.Child("components"))
 	errs = append(errs, componentErrs...)
 	p.Components = components
+	if tmpl.Spec.Custom && len(components) > 0 {
+		p.Entry = components[0].Name
+	}
 
 	for i, c := range p.Components {
 		p.Pods += c.Replicas
@@ -203,9 +212,13 @@ func pickAddons(env *runwayv1alpha1.Environment, tmpl *runwayv1alpha1.Environmen
 
 func mergeComponents(env *runwayv1alpha1.Environment, tmpl *runwayv1alpha1.EnvironmentTemplate, p *Plan, path *field.Path) ([]Component, field.ErrorList) {
 	var errs field.ErrorList
-	names := make([]string, 0, len(tmpl.Spec.Components))
-	out := make([]Component, 0, len(tmpl.Spec.Components))
-	for _, c := range tmpl.Spec.Components {
+	parts, own := tmpl.Spec.Components, tmpl.Spec.Custom && len(env.Spec.Components) > 0
+	if own {
+		parts, errs = ownComponents(env, path)
+	}
+	names := make([]string, 0, len(parts))
+	out := make([]Component, 0, len(parts))
+	for _, c := range parts {
 		names = append(names, c.Name)
 		out = append(out, Component{
 			Name: c.Name, Image: c.Image, Port: c.Port, Replicas: max(c.Replicas, 1),
@@ -230,6 +243,12 @@ func mergeComponents(env *runwayv1alpha1.Environment, tmpl *runwayv1alpha1.Envir
 			continue
 		}
 		c := &out[idx]
+		if !own && o.Port != 0 {
+			errs = append(errs, field.Forbidden(at.Child("port"), fmt.Sprintf("template %q decides the port", tmpl.Name)))
+		}
+		if !own && len(o.Command) > 0 {
+			errs = append(errs, field.Forbidden(at.Child("command"), fmt.Sprintf("template %q decides the command", tmpl.Name)))
+		}
 		if o.Image != "" {
 			c.Image = o.Image
 		}
@@ -248,6 +267,34 @@ func mergeComponents(env *runwayv1alpha1.Environment, tmpl *runwayv1alpha1.Envir
 			}
 			c.Env = setEnv(c.Env, v)
 		}
+	}
+	return out, errs
+}
+
+// componentName is the pattern the API has for the components of a template.
+var componentName = regexp.MustCompile(`^[a-z]([-a-z0-9]*[a-z0-9])?$`)
+
+// ownComponents reads whole components out of an environment that uses a
+// custom template. The API cannot demand these fields: in every other
+// environment they are optional.
+func ownComponents(env *runwayv1alpha1.Environment, path *field.Path) ([]runwayv1alpha1.TemplateComponent, field.ErrorList) {
+	var errs field.ErrorList
+	out := make([]runwayv1alpha1.TemplateComponent, 0, len(env.Spec.Components))
+	for i, o := range env.Spec.Components {
+		at := path.Index(i)
+		switch {
+		case !componentName.MatchString(o.Name):
+			errs = append(errs, field.Invalid(at.Child("name"), o.Name, "use lowercase letters, digits and hyphens, and start with a letter"))
+		case o.Name == string(runwayv1alpha1.AddonPostgres):
+			errs = append(errs, field.Invalid(at.Child("name"), o.Name, "is reserved for the postgres add-on"))
+		}
+		if o.Image == "" {
+			errs = append(errs, field.Required(at.Child("image"), "say which container image to run"))
+		}
+		if o.Port == 0 {
+			errs = append(errs, field.Required(at.Child("port"), "say which port the program listens on"))
+		}
+		out = append(out, runwayv1alpha1.TemplateComponent{Name: o.Name, Image: o.Image, Port: o.Port, Command: o.Command})
 	}
 	return out, errs
 }

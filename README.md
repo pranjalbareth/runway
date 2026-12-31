@@ -1,6 +1,6 @@
 # Runway
 
-Runway is a small developer platform inside Kubernetes. You pick a template from a catalog, and Runway builds a private environment for you: the programs, a database, a bucket or a queue, and a public address if you want one. It writes down every step in plain sentences. When the time is up it removes everything, even if it was not running at that moment.
+Runway is a small developer platform inside Kubernetes. You pick a template from a catalog, and Runway builds a private environment for you: the programs, a database, a bucket, a queue, a table or a topic, and a public address if you want one. It writes down every step in plain sentences. When the time is up it removes everything, even if it was not running at that moment.
 
 It has four parts:
 
@@ -47,7 +47,7 @@ In production you would use [vcluster](https://www.vcluster.com/), [Okteto](http
 | Containers | Docker on one machine | Kubernetes | Isolation, limits, and restarts |
 | Plugins page | Looked for environment variables | [Connections](#connections), checked by a real call | "Connected" has to mean that it works |
 | Carried over | Templates with a clear description and a list of what they create, offered only when what they need is there | The same | It was a good idea |
-| Dropped | EC2, Lambda, DynamoDB and EventBridge templates | | They need far more cloud than an environment platform has to show |
+| Dropped | EC2, Lambda and EventBridge templates | | They need far more cloud than an environment platform has to show |
 
 ## Try it
 
@@ -77,14 +77,41 @@ kubectl runway activity shop -f
 
 ### The catalog
 
-| Template | What it is | Needs |
+Each one is a small working program for something developers ask for often.
+
+| Template | What it is for | Made of |
 | --- | --- | --- |
-| `beacon` | A static site | |
-| `hangar` | Web, API and cache | |
-| `squadron` | A gateway and two services | |
-| `tower` | Web, API and worker with Postgres | Crossplane |
-| `cargo` | A web app with a bucket | Crossplane, a cloud |
-| `cascade` | Web and worker with a queue and a bucket | Crossplane, a cloud |
+| `beacon` | A static site | nginx |
+| `hangar` | Web, API and cache | Redis |
+| `squadron` | A gateway and two services | nginx, Python |
+| `rest-api` | A JSON API without a database server | DynamoDB |
+| `short-links` | Short addresses that count their clicks | DynamoDB |
+| `feature-flags` | Switch features without a release | DynamoDB |
+| `rate-limiter` | So many requests per key and minute | Redis |
+| `tower` | Web, API and worker on a database | Postgres |
+| `migration-rehearsal` | Try a schema change on 10,000 rows first | Postgres |
+| `login-sessions` | Logins that survive restarts and end by themselves | DynamoDB |
+| `leaderboard` | Who is ahead, right now | Redis |
+| `cargo` | Files in a bucket | S3 |
+| `file-sharing` | Links that end by themselves | S3, DynamoDB |
+| `site-preview` | Show a static site before it is live | S3 |
+| `scheduled-report` | A job that writes a CSV file on a schedule | DynamoDB, S3 |
+| `cascade` | Hand slow work to a worker | SQS, S3 |
+| `webhook-inbox` | Receive webhooks without losing or repeating one | SQS, DynamoDB |
+| `dead-letters` | Retries, and what to do with jobs that keep failing | SQS, DynamoDB |
+| `csv-import` | Upload a list, check every row | S3, SQS, DynamoDB |
+| `order-events` | Announce an event, let others react | SNS, SQS, DynamoDB |
+| `audit-trail` | Who did what, filed by day | SNS, SQS, S3 |
+| `checkout` | A small shop with all of it | DynamoDB, SNS, SQS, S3 |
+| `custom` | Your own images and any add-ons | What you pick |
+
+Postgres needs Crossplane. S3, SQS, DynamoDB and SNS need Crossplane and a cloud, which on a laptop is MockCloud.
+
+If nothing fits, `custom` runs up to four images of your own:
+
+```sh
+kubectl runway create shop --template custom --image web=ghcr.io/acme/shop:1.4 --port web=3000 --addons postgres,queue
+```
 
 ### Without the extras
 
@@ -107,11 +134,11 @@ Or with Helm: `helm install runway dist/chart -n runway-system --create-namespac
 
 | Kind | What it holds |
 | --- | --- |
-| `EnvironmentTemplate` | Title, description, components, sizes, allowed add-ons and limits. Admins write it |
-| `Environment` | Template, lifetime, size, public URL, add-ons, and overrides per component. Users write it |
+| `EnvironmentTemplate` | Title, description, category, components, sizes, allowed add-ons and limits. Admins write it |
+| `Environment` | Template, lifetime, size, public URL, add-ons, and overrides per component, or whole components with a custom template. Users write it |
 | `EnvironmentRecord` | The activity log of one environment. Only the controller writes it |
 | `Connections` | One object, `default`: which cloud new environments use, and the state of everything Runway depends on |
-| `Postgres`, `Bucket`, `Queue`, `CloudAccess` | What the controller asks Crossplane for. In the environment's namespace |
+| `Postgres`, `Bucket`, `Queue`, `Table`, `Topic`, `CloudAccess` | What the controller asks Crossplane for. In the environment's namespace |
 
 The operator creates a namespace `env-<name>` with:
 
@@ -136,7 +163,7 @@ flowchart LR
   api <--> operator[Runway operator]
   operator --> ns[Namespace env-name<br/>programs, limits, network rules]
   operator --> log[EnvironmentRecord<br/>the activity log]
-  operator --> addon[Postgres, Bucket, Queue]
+  operator --> addon[Postgres, Bucket, Queue, Table, Topic]
   addon --> crossplane[Crossplane]
   crossplane --> db[Database in the namespace]
   crossplane --> cloud[MockCloud or AWS]
@@ -172,7 +199,7 @@ What it cannot do is under [Limits](#limits).
 
 ### Add-ons
 
-The controller writes a `Postgres`, `Bucket` or `Queue`. A Crossplane Composition turns it into the real thing. Programs get everything as variables from Secrets, and a cloud user of their own that can reach only this environment's bucket and queue.
+The controller writes a `Postgres`, `Bucket`, `Queue`, `Table` or `Topic`. A Crossplane Composition turns it into the real thing. Programs get everything as variables from Secrets, and a cloud user of their own that can reach only what belongs to this environment. If there is a topic and a queue, the queue gets every message of the topic.
 
 MockCloud keeps everything in memory. If its pod restarts, the buckets are gone, Crossplane makes them again, and the log says "Repaired". What was *in* them is lost.
 
@@ -183,8 +210,8 @@ MockCloud keeps everything in memory. If its pod restarts, the buckets are gone,
 | Kubernetes | The API server answers | Everything |
 | Public URLs | The Gateway is programmed | `publicURL` |
 | Crossplane | It is healthy and serves the add-ons | All add-ons |
-| MockCloud | A real read through its provider config, and its health address | `bucket`, `queue` |
-| AWS | A real read through its provider config | `bucket`, `queue` |
+| MockCloud | A real read through its provider config, and its health address | `bucket`, `queue`, `table`, `topic` |
+| AWS | A real read through its provider config | `bucket`, `queue`, `table`, `topic` |
 | Docker | There is no such connection. v0 had one. Runway no longer talks to Docker; Kubernetes runs the containers | |
 
 The checks run every 20 seconds. "Connected" means that a real call worked a moment ago.
@@ -298,7 +325,7 @@ What was run, when, and what came out is in [docs/TESTING.md](docs/TESTING.md), 
 | `config/admission/environment_policy.yaml` | 70 | The CEL rules, including ownership |
 | `internal/controller/resources.go` | 220 | What each owned object looks like |
 | `internal/controller/addons.go` | 610 | Requests to Crossplane, logins, and what is left in the cloud |
-| `config/crossplane/compositions.yaml` | 300 | How a request becomes a database, a bucket or a queue |
+| `config/crossplane/compositions.yaml` | 300 | How a request becomes a database, a bucket, a queue, a table or a topic |
 | `internal/controller/connections_controller.go` | 550 | The checks behind the Connections page |
 | `internal/controller/capabilities.go` | 220 | Which optional APIs exist |
 | `internal/controller/public.go` | 180 | The route and its network rule |

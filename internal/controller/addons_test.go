@@ -69,6 +69,8 @@ func optionalAPIs() []*apiextensionsv1.CustomResourceDefinition {
 		standIn(postgresKind, "postgreses", ns), standIn(bucketKind, "buckets", ns),
 		standIn(queueKind, "queues", ns), standIn(cloudAccessKind, "cloudaccesses", ns),
 		standIn(s3BucketKind, "buckets", ns), standIn(sqsQueueKind, "queues", ns), standIn(iamUserKind, "users", ns),
+		standIn(tableKind, "tables", ns), standIn(topicKind, "topics", ns),
+		standIn(dynamoTableKind, "tables", ns), standIn(snsTopicKind, "topics", ns), standIn(snsSubscribeKind, "topicsubscriptions", ns),
 		standIn(iamPolicyKind, "policies", ns), standIn(iamAccessKeyKind, "accesskeys", ns),
 		standIn(providerConfigKind, "clusterproviderconfigs", cluster), standIn(usageKind, "providerconfigusages", ns),
 		standIn(providerKind, "providers", cluster), standIn(functionKind, "functions", cluster),
@@ -157,6 +159,7 @@ var _ = Describe("Add-ons and public URLs", Ordered, func() {
 		tmpl.Spec.AllowPublicURL = true
 		tmpl.Spec.Addons = []runwayv1alpha1.TemplateAddon{
 			{Name: runwayv1alpha1.AddonPostgres}, {Name: runwayv1alpha1.AddonBucket}, {Name: runwayv1alpha1.AddonQueue},
+			{Name: runwayv1alpha1.AddonTable}, {Name: runwayv1alpha1.AddonTopic},
 		}
 		Expect(k8sClient.Create(ctx, tmpl)).To(Succeed())
 		envName = uniqueName("addon-env")
@@ -521,10 +524,43 @@ var _ = Describe("Add-ons and public URLs", Ordered, func() {
 		})
 	})
 
+	It("tells the topic about the queue once it has an address, and keeps it", func() {
+		create(func(s *runwayv1alpha1.EnvironmentSpec) {
+			s.Addons = []runwayv1alpha1.AddonName{runwayv1alpha1.AddonTopic, runwayv1alpha1.AddonQueue, runwayv1alpha1.AddonTable}
+		})
+		topic, queue := newUnstructured(topicKind, ns, plan.TopicName), newUnstructured(queueKind, ns, plan.QueueName)
+		Expect(get(topic)).To(Succeed())
+		wants, _, _ := unstructured.NestedBool(topic.Object, "spec", "toQueue")
+		Expect(wants).To(BeTrue())
+		Expect(nested(topic, "spec", "queueARN")).To(BeEmpty())
+		access := newUnstructured(cloudAccessKind, ns, plan.CloudAccessName)
+		Expect(get(access)).To(Succeed())
+		for field, want := range map[string]bool{"bucket": false, "queue": true, "table": true, "topic": true} {
+			got, _, _ := unstructured.NestedBool(access.Object, "spec", field)
+			Expect(got).To(Equal(want), field)
+		}
+
+		setStatus := func(arn, url string) {
+			Expect(get(queue)).To(Succeed())
+			Expect(unstructured.SetNestedMap(queue.Object, map[string]any{"arn": arn, "url": url}, "status")).To(Succeed())
+			Expect(k8sClient.Status().Update(ctx, queue)).To(Succeed())
+			h.reconcile(envName)
+			Expect(get(topic)).To(Succeed())
+		}
+		setStatus("arn:queue", "http://queue")
+		Expect(nested(topic, "spec", "queueARN")).To(Equal("arn:queue"))
+		Expect(nested(topic, "spec", "queueURL")).To(Equal("http://queue"))
+		setStatus("", "")
+		Expect(nested(topic, "spec", "queueARN")).To(Equal("arn:queue"), "a moment without an answer must not end the subscription")
+	})
+
 	It("creates exactly what the preview promised, add-ons and public address included", func() {
 		create(func(s *runwayv1alpha1.EnvironmentSpec) {
 			s.PublicURL = true
-			s.Addons = []runwayv1alpha1.AddonName{runwayv1alpha1.AddonPostgres, runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue}
+			s.Addons = []runwayv1alpha1.AddonName{
+				runwayv1alpha1.AddonPostgres, runwayv1alpha1.AddonBucket, runwayv1alpha1.AddonQueue,
+				runwayv1alpha1.AddonTable, runwayv1alpha1.AddonTopic,
+			}
 		})
 		crossplaneMakesBucket("mockcloud", t0)
 		name := cloudName(getEnv(envName))
@@ -532,6 +568,11 @@ var _ = Describe("Add-ons and public URLs", Ordered, func() {
 		cloudResource(iamAccessKeyKind, ns, plan.CloudAccessName, "mockcloud", t0, map[string]any{})
 		cloudResource(sqsQueueKind, ns, "queue", "mockcloud", t0, map[string]any{"name": name})
 		cloudResource(sqsQueueKind, ns, "dead-letter", "mockcloud", t0, map[string]any{"name": name + "-dead"})
+		cloudResource(dynamoTableKind, ns, "table", "mockcloud", t0, map[string]any{})
+		cloudResource(snsTopicKind, ns, "topic", "mockcloud", t0, map[string]any{})
+		cloudResource(snsSubscribeKind, ns, "topic", "mockcloud", t0, map[string]any{})
+		createSecret(ns, "table", map[string]string{"TABLE_NAME": name})
+		createSecret(ns, "topic", map[string]string{"TOPIC_ARN": "arn:aws:sns:us-east-1:000000000000:" + name})
 		createSecret(ns, "queue", map[string]string{"QUEUE_URL": "http://mockcloud:4566/000000000000/" + name})
 		labels := map[string]string{"addon": plan.PostgresName}
 		Expect(k8sClient.Create(ctx, &appsv1.Deployment{

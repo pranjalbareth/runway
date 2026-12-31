@@ -10,6 +10,14 @@ The catalog templates must do something visible using small public images. A
 stock image that only takes environment variables cannot run a small program.
 Rejected: publishing our own demo images (nothing may be pushed to a registry).
 
+**A custom environment is a template too.**
+`custom: true` lets an environment list whole components, and they replace the
+template's. Sizes, limits, add-ons, admission and the preview then work without
+a second path, and an admin who does not want it deletes one object. Rejected:
+an Environment without a template, because every limit lives in the template,
+and a separate kind, which would need all the same rules again. The image of a
+component could already be replaced before, so this lets nobody run more.
+
 **Rolling updates use `maxSurge: 0, maxUnavailable: 1`.**
 A size can be exactly full. The Kubernetes default starts an extra pod first,
 the quota refuses it, and the rollout hangs. The cost is a short gap when a
@@ -118,9 +126,24 @@ environment helps nobody.
 The first of its cloud add-ons decides, and later ones follow. The API refuses
 to change `backend`, `cloudName` and `region` of an add-on that exists.
 
-**A fourth internal kind, `CloudAccess`.**
+**Another internal kind, `CloudAccess`.**
 The IAM user belongs to the environment, not to its bucket or its queue. With a
-separate object it is made once, whichever of the two is there.
+separate object it is made once, whichever of them are there.
+
+**A table always has the keys `pk` and `sk`.**
+Two text keys hold any data model, and an item with a time in `expires` removes
+itself. Rejected: letting people choose keys, which cannot be changed later and
+would make the add-on a form of its own.
+
+**A topic delivers to the queue next to it.**
+That is the reason to have both. The controller copies the queue's address to
+the `Topic` once it exists, and the Secret with the topic's address comes after
+the subscription, so no program publishes before somebody listens.
+
+**DynamoDB and SNS, but not every service MockCloud has.**
+Each AWS service is a provider of its own that takes about 470 MB of memory, and
+these two make room for most of what people ask for. Lambda, EventBridge,
+Secrets Manager, Step Functions and SES would need one more each.
 
 **The programs start after their add-ons' Secrets exist.**
 They could not start without them, and the log would fill up with failures that
@@ -169,6 +192,12 @@ sending every object, which needs merge rules in the browser.
 The question was "would you accept this?", and it was answered. With an error
 status every keystroke in the form would put an error in the browser's console.
 
+**One page to look at a template and to use it.**
+Before, a click led to a description, a second one to an empty form. Now the
+form is filled in, with a free name, and one click creates it. The public URL
+is on if the template allows it and the cluster can give one, because the next
+thing everybody does is open it.
+
 **No router, state or component library.**
 The page has nine addresses and no state of its own. `react` and `react-dom` are
 the only packages in the build.
@@ -184,7 +213,7 @@ The demo sign-in has no password, so this name gets that one right and no other.
 
 **The examples carry their programs inside the template.**
 A few kilobytes of Python or nginx configuration as arguments to a public
-image. Rejected: six images of our own, which would need a registry or a build
+image. Rejected: images of our own, which would need a registry or a build
 on every machine.
 
 **The examples sign their AWS calls by hand.**
@@ -195,18 +224,18 @@ real program should use an SDK.
 ## Local cluster
 
 **The provider family's own program is off on a laptop.**
-Each AWS provider is a 1 GB program. The fourth only protects provider configs
+Each AWS provider is a 1 GB program. This one only protects provider configs
 from being deleted while in use. `make cloud-aws` turns it on, because with
 real AWS that protection matters.
 
 **The image store moves to a loop device when the disk reads far ahead.**
-WSL2 reads 8 MB around every page fault. Three programs of 1 GB then never fit
+WSL2 reads 8 MB around every page fault. Programs of 1 GB then never fit
 into memory, and the first cluster read 350 MB/s and got nothing done. The
 setting belongs to the whole virtual machine, so it is left alone. The loop
 device lives and dies with the kind node. See `hack/dev/slow-disk.sh`.
 
 **Only the AWS resource types in use are switched on.**
-A `ManagedResourceActivationPolicy` names six. The provider brings hundreds.
+A `ManagedResourceActivationPolicy` names ten. The provider brings hundreds.
 
 **Postgres runs without a volume.**
 The data is throwaway by design. If the pod restarts the database is empty.

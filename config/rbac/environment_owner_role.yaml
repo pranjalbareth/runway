@@ -15,6 +15,6 @@ rules:
 - apiGroups: ["addons.runway.pranjalbareth.github.io"]
   resources: ["*"]
   verbs: ["get", "list", "watch"]
-- apiGroups: ["s3.aws.m.upbound.io", "sqs.aws.m.upbound.io", "iam.aws.m.upbound.io"]
+- apiGroups: ["s3.aws.m.upbound.io", "sqs.aws.m.upbound.io", "dynamodb.aws.m.upbound.io", "sns.aws.m.upbound.io", "iam.aws.m.upbound.io"]
   resources: ["*"]
   verbs: ["get", "list", "watch"]

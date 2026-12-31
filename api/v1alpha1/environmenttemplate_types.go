@@ -23,7 +23,7 @@ import (
 )
 
 // AddonName is a backing service an environment can ask for.
-// +kubebuilder:validation:Enum=postgres;bucket;queue
+// +kubebuilder:validation:Enum=postgres;bucket;queue;table;topic
 type AddonName string
 
 const (
@@ -33,6 +33,11 @@ const (
 	AddonBucket AddonName = "bucket"
 	// AddonQueue is an SQS queue with a dead-letter queue.
 	AddonQueue AddonName = "queue"
+	// AddonTable is a DynamoDB table with the keys pk and sk.
+	AddonTable AddonName = "table"
+	// AddonTopic is an SNS topic. With a queue in the same environment, that
+	// queue gets every message.
+	AddonTopic AddonName = "topic"
 )
 
 // EnvVar is one plain environment variable. It is not a place for secrets:
@@ -148,6 +153,16 @@ type EnvironmentTemplateSpec struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=30
 	Icon string `json:"icon,omitempty"`
+
+	// category is the heading the catalog puts the template under.
+	// +optional
+	// +kubebuilder:validation:MaxLength=40
+	Category string `json:"category,omitempty"`
+
+	// custom lets an environment bring its own components. The ones it lists
+	// then replace those of the template, which are only a starting point.
+	// +optional
+	Custom bool `json:"custom,omitempty"`
 
 	// tags help people find the template.
 	// +optional

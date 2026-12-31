@@ -248,7 +248,7 @@ func (s *Server) remove(c call) error {
 	return c.reply(map[string]string{})
 }
 
-// setCloud chooses where new buckets and queues go. RBAC decides who may.
+// setCloud chooses where new cloud resources go. RBAC decides who may.
 func (s *Server) setCloud(c call) error {
 	var body struct {
 		CloudBackend runwayv1alpha1.CloudBackend `json:"cloudBackend"`
